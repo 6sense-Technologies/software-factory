@@ -1,0 +1,29 @@
+projects:
+  PROJ:
+    repos:
+      - repo: org/backend
+        base_branch: main
+        test_command: pnpm test
+        lint_command: pnpm test
+        typecheck_command: pnpm test
+        allowed_paths: ['src/', 'test/']
+        forbidden_paths: ['.github/', 'infra/', '**/*.env*']
+        sandbox_image: factory-sandbox:node22
+    trigger:
+      label: factory
+      ready_status: Ready for Factory
+    allowed_requesters: ['accountId1']
+    limits:
+      max_concurrent_runs: 2
+      max_cost_usd_per_run: 5
+      max_runs_per_day: 20
+      max_stage_attempts: 3
+      gate_reminder_days: 2
+      gate_stale_days: 5
+    statuses:
+      spec_review: Spec Review
+      spec_approved: Spec Approved
+      in_review: In Review
+      needs_human: Needs Human
+      changes_requested: Changes Requested
+    high_risk_areas: ['auth', 'payments', 'migrations', 'infra', 'secrets']

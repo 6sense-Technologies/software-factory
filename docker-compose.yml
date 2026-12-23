@@ -1,0 +1,53 @@
+services:
+  api:
+    image: ghcr.io/${GHCR_USER}/${GHCR_REPO}:${IMAGE_TAG}
+    container_name: ${CONTAINER_NAME}-api
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+    command:
+      - sh
+      - -c
+      - /app/node_modules/.bin/tsx apps/api/src/migrate.ts && exec /app/node_modules/.bin/tsx apps/api/src/main.ts
+    ports:
+      - '127.0.0.1:${HOST_PORT}:3000'
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  worker:
+    image: ghcr.io/${GHCR_USER}/${GHCR_REPO}:${IMAGE_TAG}
+    container_name: ${CONTAINER_NAME}-worker
+    env_file: .env
+    environment:
+      CONTAINER_HOST: unix:///run/podman/podman.sock
+      ARTIFACT_DIR: /srv/factory/artifacts
+    command: ['/app/node_modules/.bin/tsx', 'apps/worker/src/main.ts']
+    volumes:
+      - ${PODMAN_SOCKET}:/run/podman/podman.sock
+      - factory_artifacts:/srv/factory/artifacts
+      - factory_workspaces:/app/workspaces
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    depends_on:
+      api:
+        condition: service_healthy
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+volumes:
+  factory_artifacts:
+  factory_workspaces:

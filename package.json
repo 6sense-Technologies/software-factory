@@ -1,0 +1,33 @@
+{
+  "name": "factory",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:podman": "PODMAN_INTEGRATION=1 vitest run",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "generate:state-machine": "tsx scripts/generate-state-machine.ts",
+    "db:migrate": "pnpm --filter @factory/adapters db:migrate"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.7.4",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.0",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,95 @@
+import type { ExecResult, SandboxStart } from '@factory/core';
+import { describe, expect, it } from 'vitest';
+import { maskSecrets, type CommandRunner } from './command.js';
+import { PodmanSandbox, removeOrphanSandboxes } from './podman.js';
+
+function ok(stdout = ''): ExecResult {
+  return { exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false };
+}
+
+class RecordingRunner implements CommandRunner {
+  readonly calls: string[][] = [];
+  constructor(
+    private readonly respond: (argv: readonly string[]) => ExecResult = () => ok('container\n'),
+  ) {}
+  async run(argv: readonly string[]): Promise<ExecResult> {
+    this.calls.push([...argv]);
+    return this.respond(argv);
+  }
+}
+
+const start: SandboxStart = {
+  image: 'factory-sandbox:node22',
+  repoUrl: 'https://github.com/org/backend.git',
+  ref: 'main',
+  token: 'ghp_supersecretvalue',
+  limits: { cpus: 1, memoryMb: 256, pids: 64, diskMb: 512 },
+  network: 'none',
+  labels: { runId: 'run-1', stage: 'build', createdAt: '2026-01-01T00:00:00.000Z' },
+};
+
+describe('podman sandbox', () => {
+  it('starts with dropped capabilities, no network, and no token in argv', async () => {
+    const runner = new RecordingRunner();
+    const sandbox = new PodmanSandbox(runner);
+    await sandbox.start(start);
+    const argv = runner.calls[0]?.join(' ') ?? '';
+    expect(argv).toContain('--cap-drop=ALL');
+    expect(argv).toContain('no-new-privileges');
+    expect(argv).toContain('--read-only');
+    expect(argv).toContain('--network none');
+    expect(argv).toContain('--pids-limit 64');
+    expect(argv).not.toContain('ghp_supersecretvalue');
+    await sandbox.destroy();
+    expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['podman', 'rm', '-f']);
+  });
+
+  it('rejects path traversal and masks secrets in command output', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv[0] === 'podman' && argv[1] === 'run') return ok('id');
+      return ok('token ghp_supersecretvalue leaked');
+    });
+    const sandbox = new PodmanSandbox(runner);
+    await sandbox.start(start);
+    await expect(sandbox.readFile('../etc/passwd')).rejects.toThrow(/escapes/);
+    const result = await sandbox.exec(['echo', 'hi'], { timeoutMs: 1000, maxOutputBytes: 1000 });
+    expect(result.stdout).toContain('[REDACTED]');
+    expect(result.stdout).not.toContain('ghp_supersecretvalue');
+    expect(maskSecrets('abcdef', ['abcd'])).toBe('[REDACTED]ef');
+  });
+
+  it('lists source files and skips dependency directories', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv[1] === 'run') return ok('id');
+      if (argv.includes('find')) {
+        return ok('/workspace/src/main.ts\n/workspace/node_modules/left.js\n');
+      }
+      return ok();
+    });
+    const sandbox = new PodmanSandbox(runner);
+    await sandbox.start(start);
+    const files = await sandbox.listFiles('src/**/*.ts');
+    const find = runner.calls.find((call) => call.includes('find'))?.join(' ') ?? '';
+    expect(find).toContain('node_modules');
+    expect(find).toContain('-prune');
+    expect(files).toEqual(['src/main.ts']);
+    expect(await sandbox.listFiles('src/auth/*')).toEqual([]);
+  });
+
+  it('removes orphaned sandboxes older than the ttl', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv.includes('ps')) {
+        return ok(
+          'old one createdAt=2026-01-01T00:00:00.000Z\nfresh one createdAt=2026-01-01T00:10:00.000Z',
+        );
+      }
+      return ok();
+    });
+    const removed = await removeOrphanSandboxes(
+      runner,
+      60_000,
+      Date.parse('2026-01-01T00:05:00.000Z'),
+    );
+    expect(removed).toEqual(['old']);
+  });
+});

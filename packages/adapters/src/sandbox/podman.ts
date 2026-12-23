@@ -1,0 +1,207 @@
+import {
+  globMatch,
+  resolveSafePath,
+  type ExecOptions,
+  type ExecResult,
+  type Sandbox,
+  type SandboxStart,
+} from '@factory/core';
+import { randomUUID } from 'node:crypto';
+import { hostRunner, maskSecrets, type CommandRunner } from './command.js';
+
+export class PodmanSandbox implements Sandbox {
+  private name = '';
+  private token = '';
+  private started = false;
+
+  constructor(private readonly runner: CommandRunner = hostRunner) {}
+
+  async start(opts: SandboxStart): Promise<void> {
+    this.token = opts.token ?? '';
+    this.name = `factory-${opts.labels.runId ?? randomUUID()}-${opts.labels.stage ?? 'stage'}`
+      .replace(/[^a-zA-Z0-9_.-]/g, '')
+      .slice(0, 60);
+    const network = opts.network === 'none' ? 'none' : 'factory-allow';
+    const argv = [
+      'podman',
+      'run',
+      '-d',
+      '--name',
+      this.name,
+      '--label',
+      `runId=${opts.labels.runId ?? ''}`,
+      '--label',
+      `stage=${opts.labels.stage ?? ''}`,
+      '--label',
+      `createdAt=${opts.labels.createdAt ?? new Date().toISOString()}`,
+      '--cap-drop=ALL',
+      '--security-opt',
+      'no-new-privileges',
+      '--read-only',
+      '--tmpfs',
+      '/tmp:rw,noexec,nosuid,size=64m',
+      '--tmpfs',
+      `/workspace:rw,exec,size=${opts.limits.diskMb}m`,
+      '--pids-limit',
+      String(opts.limits.pids),
+      '--memory',
+      `${opts.limits.memoryMb}m`,
+      '--cpus',
+      String(opts.limits.cpus),
+      '--user',
+      '1000:1000',
+      '--network',
+      network,
+      '--workdir',
+      '/workspace',
+      opts.image,
+      'sleep',
+      'infinity',
+    ];
+    const started = await this.runner.run(argv, { timeoutMs: 60_000, maxOutputBytes: 20_000 });
+    if (started.exitCode !== 0) {
+      throw new Error(`sandbox start failed: ${maskSecrets(started.stderr, [this.token])}`);
+    }
+    if (opts.syncDir) {
+      const copied = await this.runner.run(
+        ['podman', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
+        { timeoutMs: 120_000, maxOutputBytes: 20_000 },
+      );
+      if (copied.exitCode !== 0) {
+        throw new Error(`sandbox sync failed: ${maskSecrets(copied.stderr, [this.token])}`);
+      }
+      await this.runner.run(
+        ['podman', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
+        { timeoutMs: 60_000, maxOutputBytes: 20_000 },
+      );
+      const writable = await this.runner.run(
+        ['podman', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
+        { timeoutMs: 10_000, maxOutputBytes: 20_000 },
+      );
+      if (writable.exitCode !== 0) {
+        throw new Error(
+          `sandbox workspace is not writable: ${maskSecrets(writable.stderr, [this.token])}`,
+        );
+      }
+    }
+    this.started = true;
+  }
+
+  async exec(cmd: string[], opts: ExecOptions): Promise<ExecResult> {
+    this.assertStarted();
+    const result = await this.runner.run(
+      ['podman', 'exec', '-w', opts.cwd ?? '/workspace', this.name, ...cmd],
+      {
+        timeoutMs: opts.timeoutMs,
+        maxOutputBytes: opts.maxOutputBytes,
+        ...(opts.env ? { env: opts.env } : {}),
+      },
+    );
+    return {
+      ...result,
+      stdout: maskSecrets(result.stdout, [this.token]),
+      stderr: maskSecrets(result.stderr, [this.token]),
+    };
+  }
+
+  async readFile(filePath: string): Promise<Buffer> {
+    const safe = this.safe(filePath);
+    const result = await this.exec(['cat', '--', safe], {
+      timeoutMs: 10_000,
+      maxOutputBytes: 2_000_000,
+    });
+    if (result.exitCode !== 0) throw new Error(`read failed: ${result.stderr}`);
+    return Buffer.from(result.stdout);
+  }
+
+  async writeFile(filePath: string, content: Buffer): Promise<void> {
+    const safe = this.safe(filePath);
+    const result = await this.runner.run(
+      ['podman', 'exec', '-i', this.name, 'sh', '-c', 'cat > "$1"', 'sh', safe],
+      {
+        timeoutMs: 10_000,
+        maxOutputBytes: 20_000,
+        input: content,
+      },
+    );
+    if (result.exitCode !== 0) throw new Error(maskSecrets(result.stderr, [this.token]));
+  }
+
+  async listFiles(glob: string): Promise<string[]> {
+    const result = await this.exec(
+      [
+        'find',
+        '/workspace',
+        '(',
+        '-name',
+        'node_modules',
+        '-o',
+        '-name',
+        '.git',
+        '-o',
+        '-name',
+        'dist',
+        '-o',
+        '-name',
+        'coverage',
+        ')',
+        '-prune',
+        '-o',
+        '-type',
+        'f',
+        '-print',
+      ],
+      { timeoutMs: 10_000, maxOutputBytes: 1_000_000 },
+    );
+    const pattern = glob.replace(/^\/workspace\//, '').replace(/^\.\//, '');
+    return result.stdout
+      .split('\n')
+      .map((line) => line.trim().replace(/^\/workspace\//, ''))
+      .filter((line) => line.length > 0 && (pattern.length === 0 || globMatch(pattern, line)))
+      .slice(0, 200);
+  }
+
+  async destroy(): Promise<void> {
+    if (!this.name) return;
+    await this.runner.run(['podman', 'rm', '-f', this.name], {
+      timeoutMs: 20_000,
+      maxOutputBytes: 20_000,
+    });
+    this.started = false;
+  }
+
+  private safe(filePath: string): string {
+    return resolveSafePath({
+      root: '/workspace',
+      requested: filePath,
+      allow: [],
+      deny: [],
+      realpath: (candidate) => candidate,
+    });
+  }
+
+  private assertStarted(): void {
+    if (!this.started) throw new Error('sandbox is not started');
+  }
+}
+
+export async function removeOrphanSandboxes(
+  runner: CommandRunner,
+  olderThanMs: number,
+  now: number,
+): Promise<string[]> {
+  const listed = await runner.run(
+    ['podman', 'ps', '-a', '--filter', 'label=runId', '--format', '{{.Names}} {{.Labels}}'],
+    { timeoutMs: 20_000, maxOutputBytes: 1_000_000 },
+  );
+  const removed: string[] = [];
+  for (const line of listed.stdout.split('\n')) {
+    const created = /createdAt=([^, ]+)/.exec(line)?.[1];
+    const name = line.split(' ')[0];
+    if (!name || !created) continue;
+    if (now - Date.parse(created) < olderThanMs) continue;
+    await runner.run(['podman', 'rm', '-f', name], { timeoutMs: 20_000, maxOutputBytes: 20_000 });
+    removed.push(name);
+  }
+  return removed;
+}
