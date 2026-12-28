@@ -9,7 +9,7 @@ services:
     command:
       - sh
       - -c
-      - /app/node_modules/.bin/tsx apps/api/src/migrate.ts && exec /app/node_modules/.bin/tsx apps/api/src/main.ts
+      - /app/node_modules/.bin/tsx apps/api/src/migrate.ts && exec /app/node_modules/.bin/tsx --tsconfig apps/api/tsconfig.json apps/api/src/main.ts
     ports:
       - '127.0.0.1:${HOST_PORT}:3000'
     extra_hosts:
