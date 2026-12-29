@@ -8,4 +8,6 @@ missing is an array of strings describing absent facts.
 questions is an array of strings to ask the requester.
 risk is "low", "medium", or "high".
 Mark risk high when the request touches auth, payments, migrations, infrastructure, or secrets.
-When the issue has Given, When, and Then and names one change, set sufficient to true and leave missing and questions empty.
+The requester may write in any wording. Do not require Given, When, and Then.
+When the issue names one change that can be specified, set sufficient to true and leave missing and questions empty.
+Ask questions only when the request is too vague to specify at all.

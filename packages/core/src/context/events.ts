@@ -10,6 +10,7 @@ const CANONICAL: Readonly<Record<string, CanonicalEvent>> = {
   input_insufficient: { eventType: 'INPUT_REJECTED', stage: 'INPUT_CHECK' },
   high_risk: { eventType: 'RUN_ESCALATED', stage: 'INPUT_CHECK' },
   info_provided: { eventType: 'INPUT_UPDATED', stage: 'INPUT_CHECK' },
+  questions_open: { eventType: 'QUESTIONS_OPEN', stage: 'BUILD_RUNNING' },
   spec_ready: { eventType: 'SPEC_GENERATED', stage: 'SPEC_RUNNING' },
   spec_approved: { eventType: 'SPEC_APPROVED', stage: 'AWAITING_SPEC_APPROVAL' },
   spec_rejected: { eventType: 'SPEC_REJECTED', stage: 'AWAITING_SPEC_APPROVAL' },

@@ -213,6 +213,11 @@ export class DrizzleFactoryStore implements FactoryStore {
     return rows[0] ? mapIssue(rows[0]) : null;
   }
 
+  async listIssues(): Promise<Issue[]> {
+    const rows = await this.db.select().from(issues).orderBy(desc(issues.updatedAt));
+    return rows.map(mapIssue);
+  }
+
   async updateIssue(id: string, patch: IssuePatch): Promise<Issue> {
     const rows = await this.db
       .update(issues)
@@ -265,6 +270,11 @@ export class DrizzleFactoryStore implements FactoryStore {
   async findRunById(id: string): Promise<Run | null> {
     const rows = await this.db.select().from(runs).where(eq(runs.id, id)).limit(1);
     return rows[0] ? mapRun(rows[0]) : null;
+  }
+
+  async listRuns(): Promise<Run[]> {
+    const rows = await this.db.select().from(runs).orderBy(desc(runs.updatedAt));
+    return rows.map(mapRun);
   }
 
   async listRunsByIssue(issueId: string): Promise<Run[]> {

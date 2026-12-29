@@ -79,6 +79,12 @@ export class MemoryFactoryStore implements FactoryStore {
     return issue ? clone(issue) : null;
   }
 
+  async listIssues(): Promise<Issue[]> {
+    return [...this.issues.values()]
+      .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
+      .map(clone);
+  }
+
   async updateIssue(id: string, patch: IssuePatch): Promise<Issue> {
     const issue = this.issues.get(id);
     if (!issue) throw new NotFoundError('issue', id);
@@ -130,6 +136,12 @@ export class MemoryFactoryStore implements FactoryStore {
   async findRunById(id: string): Promise<Run | null> {
     const run = this.runs.get(id);
     return run ? clone(run) : null;
+  }
+
+  async listRuns(): Promise<Run[]> {
+    return [...this.runs.values()]
+      .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
+      .map(clone);
   }
 
   async listRunsByIssue(issueId: string): Promise<Run[]> {
@@ -420,7 +432,7 @@ export class MemoryFactoryStore implements FactoryStore {
 
 export const sampleBudget: BudgetLimits = {
   maxCostUsd: 5,
-  maxTokens: 50_000,
+  maxTokens: 500_000,
   maxStageWallMs: 600_000,
   maxAttempts: 3,
 };

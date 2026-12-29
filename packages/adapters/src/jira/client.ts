@@ -68,7 +68,7 @@ export class JiraClient implements JiraPort {
     const created = await this.request<{ id: string }>(
       'POST',
       `/rest/api/3/issue/${key}/comment`,
-      markdownToAdf(body),
+      { body: markdownToAdf(body) },
     );
     return {
       id: created.id,
@@ -80,7 +80,9 @@ export class JiraClient implements JiraPort {
   }
 
   async updateComment(key: string, commentId: string, body: string): Promise<JiraComment> {
-    await this.request('PUT', `/rest/api/3/issue/${key}/comment/${commentId}`, markdownToAdf(body));
+    await this.request('PUT', `/rest/api/3/issue/${key}/comment/${commentId}`, {
+      body: markdownToAdf(body),
+    });
     return {
       id: commentId,
       authorAccountId: 'bot',

@@ -3,6 +3,18 @@ export { createDb } from './db/client.js';
 export { migrateDb } from './db/migrate.js';
 export { DrizzleFactoryStore } from './db/repositories.js';
 export { doctorProbes, loadPricing, loadProjects, parseEnv } from './config/load.js';
+export {
+  applyOperatorConfig,
+  loadConnections,
+  loadPublicConfig,
+  overlayEnvFile,
+  patchEnvFile,
+  projectSecretKey,
+  publicConfig,
+  saveConnections,
+  saveProjects,
+} from './config/operator.js';
+export type { PublicConfig, PublicProject } from './config/operator.js';
 export { createBullQueue } from './queue/bull.js';
 export { startFactoryWorker } from './queue/worker.js';
 export { PromMetrics } from './metrics/prom.js';

@@ -26,7 +26,12 @@ import {
   snapshotDescription,
 } from '../context/prompts.js';
 import { untrusted } from '../prompts/untrusted.js';
-import { parseInputCheck, parseTestReport, validateSpec } from '../validation/spec.js';
+import {
+  normalizeSpecMarkdown,
+  parseInputCheck,
+  parseTestReport,
+  validateSpec,
+} from '../validation/spec.js';
 
 export interface SavedArtifact {
   kind: ArtifactKind;
@@ -76,18 +81,18 @@ function riskHit(text: string, areas: readonly string[]): string | undefined {
   return areas.find((area) => new RegExp(`\\b${area}\\b`, 'i').test(text));
 }
 
+function issueText(issue: JiraIssue): string {
+  const comments = issue.comments
+    .map((comment) => comment.body.trim())
+    .filter((body) => body.length > 0 && !body.includes('[factory:run='));
+  return [issue.description.trim(), ...comments].filter((part) => part.length > 0).join('\n\n');
+}
+
 export async function runInputCheck(run: Run, ports: PipelinePorts): Promise<StageOutcome> {
-  const description = ports.issue.description.trim();
+  const description = issueText(ports.issue);
   const repo = ports.project.repos.length === 1 ? ports.project.repos[0] : undefined;
   const questions: string[] = [];
   if (description.length === 0) questions.push('The description is empty.');
-  if (
-    !/given\b/i.test(description) ||
-    !/when\b/i.test(description) ||
-    !/then\b/i.test(description)
-  ) {
-    questions.push('Add acceptance criteria as Given/When/Then.');
-  }
   if (!repo) questions.push('Which repository should the factory change?');
   const hit = riskHit(`${ports.issue.summary}\n${description}`, ports.project.high_risk_areas);
   if (hit) {
@@ -211,7 +216,13 @@ async function exportSandbox(
       relative.length === 0 ||
       relative
         .split('/')
-        .some((part) => part === '.git' || part === 'node_modules' || part === 'dist')
+        .some(
+          (part) =>
+            part === '.git' ||
+            part === 'node_modules' ||
+            part === 'dist' ||
+            part === '.factory-bin',
+        )
     ) {
       continue;
     }
@@ -247,10 +258,10 @@ export async function runSpec(run: Run, ports: PipelinePorts): Promise<StageOutc
         },
       ],
       tools: [],
-      model: ports.modelStrong,
-      maxTokens: 2_000,
+      model: ports.modelCheap,
+      maxTokens: 4_000,
     });
-    markdown = response.text;
+    markdown = normalizeSpecMarkdown(response.text);
     const validation = validateSpec(markdown);
     if (validation.ok) {
       return {
@@ -317,6 +328,16 @@ async function agentStage(
       deny: ports.project.repos[0]?.forbidden_paths ?? [],
       commands: [
         { program: 'pnpm', args: [{ kind: 'exact', value: 'test' }] },
+        { program: 'pnpm', args: [{ kind: 'exact', value: 'install' }] },
+        { program: 'npm', args: [{ kind: 'exact', value: 'install' }] },
+        { program: 'npm', args: [{ kind: 'exact', value: 'ci' }] },
+        {
+          program: 'npm',
+          args: [
+            { kind: 'exact', value: 'run' },
+            { kind: 'exact', value: 'build' },
+          ],
+        },
         { program: 'git', args: [{ kind: 'exact', value: 'diff' }] },
       ],
       maxFileBytes: 100_000,

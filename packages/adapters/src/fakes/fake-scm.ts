@@ -11,6 +11,8 @@ export class FakeScm implements ScmPort {
   headSha: string | null = null;
   refusedBranch: string | null = null;
 
+  async ensureCheckout(): Promise<void> {}
+
   async ensureWorkBranch(input: {
     repo: string;
     baseBranch: string;

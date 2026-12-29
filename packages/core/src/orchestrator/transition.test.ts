@@ -39,6 +39,7 @@ const required: Array<[RunState, RunEventName, RunState]> = [
   ['INPUT_CHECK', 'high_risk', 'NEEDS_HUMAN'],
   ['NEEDS_INFO', 'info_provided', 'INPUT_CHECK'],
   ['SPEC_RUNNING', 'spec_ready', 'AWAITING_SPEC_APPROVAL'],
+  ['BUILD_RUNNING', 'questions_open', 'NEEDS_INFO'],
   ['AWAITING_SPEC_APPROVAL', 'spec_approved', 'BUILD_RUNNING'],
   ['AWAITING_SPEC_APPROVAL', 'spec_rejected', 'SPEC_RUNNING'],
   ['BUILD_RUNNING', 'build_done', 'TEST_RUNNING'],
@@ -67,7 +68,11 @@ describe('transition table', () => {
 
   it('covers the pipeline required by the spec', () => {
     for (const [from, event, to] of required) {
-      const planned = planTransition(makeRun(from), { type: event, actor: 'system' });
+      const planned = planTransition(makeRun(from), {
+        type: event,
+        actor: 'system',
+        ...(from === 'NEEDS_INFO' ? { target: to } : {}),
+      });
       expect(planned.to, `${from} + ${event}`).toBe(to);
     }
   });

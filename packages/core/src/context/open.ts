@@ -133,7 +133,12 @@ async function recordRejection(store: FactoryStore, run: Run): Promise<void> {
 }
 
 function modelFor(state: RunState, deps: OpenStageDeps): string {
-  if (state === 'INPUT_CHECK' || state === 'CI_RUNNING' || state === 'PR_OPENING') {
+  if (
+    state === 'INPUT_CHECK' ||
+    state === 'SPEC_RUNNING' ||
+    state === 'CI_RUNNING' ||
+    state === 'PR_OPENING'
+  ) {
     return deps.modelCheap;
   }
   return deps.modelStrong;

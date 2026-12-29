@@ -22,6 +22,21 @@ export class PodmanSandbox implements Sandbox {
       .replace(/[^a-zA-Z0-9_.-]/g, '')
       .slice(0, 60);
     const network = opts.network === 'none' ? 'none' : 'factory-allow';
+    if (network === 'factory-allow') {
+      const existing = await this.runner.run(['podman', 'network', 'exists', 'factory-allow'], {
+        timeoutMs: 10_000,
+        maxOutputBytes: 2_000,
+      });
+      if (existing.exitCode !== 0) {
+        const created = await this.runner.run(['podman', 'network', 'create', 'factory-allow'], {
+          timeoutMs: 20_000,
+          maxOutputBytes: 4_000,
+        });
+        if (created.exitCode !== 0) {
+          throw new Error(`sandbox network failed: ${maskSecrets(created.stderr, [this.token])}`);
+        }
+      }
+    }
     const argv = [
       'podman',
       'run',
@@ -62,39 +77,50 @@ export class PodmanSandbox implements Sandbox {
     if (started.exitCode !== 0) {
       throw new Error(`sandbox start failed: ${maskSecrets(started.stderr, [this.token])}`);
     }
-    if (opts.syncDir) {
-      const copied = await this.runner.run(
-        ['podman', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
-        { timeoutMs: 120_000, maxOutputBytes: 20_000 },
-      );
-      if (copied.exitCode !== 0) {
-        throw new Error(`sandbox sync failed: ${maskSecrets(copied.stderr, [this.token])}`);
-      }
-      await this.runner.run(
-        ['podman', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
-        { timeoutMs: 60_000, maxOutputBytes: 20_000 },
-      );
-      const writable = await this.runner.run(
-        ['podman', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
-        { timeoutMs: 10_000, maxOutputBytes: 20_000 },
-      );
-      if (writable.exitCode !== 0) {
-        throw new Error(
-          `sandbox workspace is not writable: ${maskSecrets(writable.stderr, [this.token])}`,
+    try {
+      if (opts.syncDir) {
+        const copied = await this.runner.run(
+          ['podman', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
+          { timeoutMs: 120_000, maxOutputBytes: 20_000 },
         );
+        if (copied.exitCode !== 0) {
+          throw new Error(`sandbox sync failed: ${maskSecrets(copied.stderr, [this.token])}`);
+        }
+        await this.runner.run(
+          ['podman', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
+          { timeoutMs: 60_000, maxOutputBytes: 20_000 },
+        );
+        const writable = await this.runner.run(
+          ['podman', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
+          { timeoutMs: 10_000, maxOutputBytes: 20_000 },
+        );
+        if (writable.exitCode !== 0) {
+          throw new Error(
+            `sandbox workspace is not writable: ${maskSecrets(writable.stderr, [this.token])}`,
+          );
+        }
       }
+      this.started = true;
+    } catch (error) {
+      await this.destroy();
+      throw error;
     }
-    this.started = true;
   }
 
   async exec(cmd: string[], opts: ExecOptions): Promise<ExecResult> {
     this.assertStarted();
+    const env = {
+      PATH: '/workspace/node_modules/.bin:/workspace/.factory-bin/bin:/workspace/.factory-bin/node_modules/.bin:/usr/local/bin:/usr/bin:/bin',
+      HOME: '/workspace/.factory-bin/home',
+      npm_config_cache: '/workspace/.factory-bin/npm-cache',
+      ...(opts.env ?? {}),
+    };
+    const envArgs = Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
     const result = await this.runner.run(
-      ['podman', 'exec', '-w', opts.cwd ?? '/workspace', this.name, ...cmd],
+      ['podman', 'exec', ...envArgs, '-w', opts.cwd ?? '/workspace', this.name, ...cmd],
       {
         timeoutMs: opts.timeoutMs,
         maxOutputBytes: opts.maxOutputBytes,
-        ...(opts.env ? { env: opts.env } : {}),
       },
     );
     return {

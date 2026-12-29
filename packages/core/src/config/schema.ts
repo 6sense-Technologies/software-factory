@@ -40,6 +40,27 @@ export const projectSchema = z
     high_risk_areas: z
       .array(z.string())
       .default(['auth', 'payments', 'migrations', 'infra', 'secrets']),
+    board: z
+      .object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+      })
+      .strict()
+      .optional(),
+    jira: z
+      .object({
+        base_url: z.string().url(),
+        bot_email: z.string().min(1),
+        bot_account_id: z.string().min(1),
+      })
+      .strict()
+      .optional(),
+    github: z
+      .object({
+        auth_mode: z.enum(['pat', 'app']),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -48,6 +69,94 @@ export const projectsFileSchema = z
   .strict();
 export type ProjectsFile = z.infer<typeof projectsFileSchema>;
 export type ProjectConfig = z.infer<typeof projectSchema>;
+
+export const connectionsSchema = z
+  .object({
+    jira: z
+      .object({
+        base_url: z.string().url(),
+        bot_email: z.string().min(1),
+        bot_account_id: z.string().min(1),
+      })
+      .strict(),
+    github: z
+      .object({
+        auth_mode: z.enum(['pat', 'app']),
+      })
+      .strict(),
+  })
+  .strict();
+
+export type ConnectionsFile = z.infer<typeof connectionsSchema>;
+
+export const operatorProjectSchema = z
+  .object({
+    key: z.string().regex(/^[A-Z][A-Z0-9]+$/),
+    boardId: z.string().min(1),
+    boardName: z.string().min(1),
+    repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/),
+    baseBranch: z.string().min(1),
+    testCommand: z.string().min(1),
+    lintCommand: z.string().min(1),
+    typecheckCommand: z.string().min(1),
+    allowedPaths: z.string().min(1),
+    forbiddenPaths: z.string(),
+    sandboxImage: z.string().min(1),
+    triggerLabel: z.string().min(1),
+    readyStatus: z.string().min(1),
+    allowedRequesters: z.string().min(1),
+    specReview: z.string().min(1),
+    specApproved: z.string().min(1),
+    inReview: z.string().min(1),
+    needsHuman: z.string().min(1),
+    changesRequested: z.string().min(1),
+    highRiskAreas: z.string().min(1),
+    maxConcurrentRuns: z.number().int().positive(),
+    maxCostUsdPerRun: z.number().positive(),
+    maxRunsPerDay: z.number().int().positive(),
+    maxStageAttempts: z.number().int().positive(),
+    gateReminderDays: z.number().int().positive(),
+    gateStaleDays: z.number().int().positive(),
+    jiraBaseUrl: z.string().url(),
+    jiraBotEmail: z.string().min(1),
+    jiraBotAccountId: z.string().min(1),
+    jiraApiToken: z.string().optional(),
+    jiraWebhookSecret: z.string().optional(),
+    githubAuthMode: z.enum(['pat', 'app']),
+    githubPat: z.string().optional(),
+    githubWebhookSecret: z.string().optional(),
+  })
+  .strict();
+
+export const operatorConfigSchema = z
+  .object({
+    connections: z
+      .object({
+        jira: z
+          .object({
+            baseUrl: z.string().url(),
+            botEmail: z.string().min(1),
+            botAccountId: z.string().min(1),
+            apiToken: z.string().optional(),
+            webhookSecret: z.string().optional(),
+          })
+          .strict(),
+        github: z
+          .object({
+            authMode: z.enum(['pat', 'app']),
+            pat: z.string().optional(),
+            webhookSecret: z.string().optional(),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
+    projects: z.array(operatorProjectSchema).min(1),
+  })
+  .strict();
+
+export type OperatorConfig = z.infer<typeof operatorConfigSchema>;
+export type OperatorProject = z.infer<typeof operatorProjectSchema>;
 
 export const envSchema = z.object({
   NODE_ENV: z.string().default('development'),

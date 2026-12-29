@@ -82,6 +82,10 @@ export class GithubScm implements ScmPort {
     private readonly octokit: Octokit,
   ) {}
 
+  ensureCheckout(input: Parameters<ScmPort['ensureCheckout']>[0]) {
+    return this.git.ensureCheckout(input);
+  }
+
   ensureWorkBranch(input: Parameters<ScmPort['ensureWorkBranch']>[0]) {
     return this.git.ensureWorkBranch(input);
   }

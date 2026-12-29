@@ -1,6 +1,6 @@
 # Runbook
 
-Logs include `runId`, `issueKey`, and `stage`. Metrics are on `GET /metrics`. `GET /healthz` is open. `/metrics` and `/runs` require `Authorization: Bearer $ADMIN_API_TOKEN`.
+Logs include `runId`, `issueKey`, and `stage`. Metrics are on `GET /metrics`. `GET /healthz` is open. `/metrics`, `/overview`, `/issues`, `/runs`, and `/config` require `Authorization: Bearer $ADMIN_API_TOKEN`. `GET /runs` lists every run when `issue` is omitted. `GET /runs/:id` returns the run, issue, events, artifacts, feedback, and context snapshots. `GET /runs/:id/artifacts/:artifactId` returns the artifact bytes. `GET /config` and `PUT /config` also require the admin token. `GET /config` returns each project's Jira site, board, GitHub repository, and whether that project's secrets are set. It never returns tokens or webhook secrets. `PUT /config` writes `config/projects.yaml` and `config/connections.yaml`, and patches non-empty per-project secrets into `.env` as `JIRA_API_TOKEN__KEY` and `GITHUB_PAT__KEY`. The operator UI in `turbine-frontend` uses those routes. Set `FRONTEND_ORIGIN` to the UI origin so the browser can call the API.
 
 A run stuck in a `*_RUNNING` state with an expired lock is queued again by the sweeper. `POST /runs/:id/resume` does the same for one run. `POST /runs/:id/cancel` sets the cancel flag; the worker stops at the next loop and moves the run to `CANCELLED`.
 

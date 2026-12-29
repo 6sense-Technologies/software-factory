@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { parseInputCheck, parseTestReport, validateSpec } from './spec.js';
+import {
+  applyOpenQuestionAnswers,
+  extractOpenQuestions,
+  normalizeSpecMarkdown,
+  parseInputCheck,
+  parseTestReport,
+  validateSpec,
+} from './spec.js';
 
 const good = `# Overview
 Add health.
@@ -79,5 +86,14 @@ describe('spec validator', () => {
       '- **Given** the service is up,\n- **When** a client calls /health,\n- **Then** it returns 200.',
     );
     expect(validateSpec(listed).ok).toBe(true);
+  });
+
+  it('normalizes plain headings and reads open questions', () => {
+    const plain = good.replace(/^# /gm, '');
+    expect(validateSpec(normalizeSpecMarkdown(plain)).ok).toBe(true);
+    expect(extractOpenQuestions(good)).toEqual([]);
+    const asked = good.replace('# Open Questions\nNone.', '# Open Questions\n- Which screen comes next?');
+    expect(extractOpenQuestions(asked)).toEqual(['Which screen comes next?']);
+    expect(extractOpenQuestions(applyOpenQuestionAnswers(asked, 'Show the dashboard.'))).toEqual([]);
   });
 });

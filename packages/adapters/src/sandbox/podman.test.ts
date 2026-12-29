@@ -44,6 +44,17 @@ describe('podman sandbox', () => {
     expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['podman', 'rm', '-f']);
   });
 
+  it('removes the container when the workspace copy fails', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv[1] === 'run') return ok('id');
+      if (argv[1] === 'cp') return { exitCode: 1, stdout: '', stderr: 'missing', timedOut: false, truncated: false };
+      return ok();
+    });
+    const sandbox = new PodmanSandbox(runner);
+    await expect(sandbox.start({ ...start, syncDir: '/missing' })).rejects.toThrow(/sandbox sync failed/);
+    expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['podman', 'rm', '-f']);
+  });
+
   it('rejects path traversal and masks secrets in command output', async () => {
     const runner = new RecordingRunner((argv) => {
       if (argv[0] === 'podman' && argv[1] === 'run') return ok('id');

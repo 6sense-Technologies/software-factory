@@ -8,13 +8,14 @@ stateDiagram-v2
   INPUT_CHECK --> SPEC_RUNNING: input_sufficient
   INPUT_CHECK --> NEEDS_INFO: input_insufficient
   INPUT_CHECK --> NEEDS_HUMAN: high_risk
-  NEEDS_INFO --> INPUT_CHECK: info_provided
+  NEEDS_INFO --> ChosenTarget: info_provided (target)
   SPEC_RUNNING --> AWAITING_SPEC_APPROVAL: spec_ready
   AWAITING_SPEC_APPROVAL --> BUILD_RUNNING: spec_approved
   AWAITING_SPEC_APPROVAL --> SPEC_RUNNING: spec_rejected
   AWAITING_SPEC_APPROVAL --> STALE: mark_stale
   AWAITING_SPEC_APPROVAL --> AWAITING_SPEC_APPROVAL: reminder_sent
   BUILD_RUNNING --> TEST_RUNNING: build_done
+  BUILD_RUNNING --> NEEDS_INFO: questions_open
   BUILD_RUNNING --> AWAITING_SPEC_APPROVAL: approval_invalidated
   TEST_RUNNING --> CI_RUNNING: tests_passed
   TEST_RUNNING --> BUILD_RUNNING: tests_failed
@@ -61,13 +62,14 @@ stateDiagram-v2
 - `INPUT_CHECK` + `input_sufficient` → SPEC_RUNNING (no side effects)
 - `INPUT_CHECK` + `input_insufficient` → NEEDS_INFO (comment:needs_info)
 - `INPUT_CHECK` + `high_risk` → NEEDS_HUMAN (comment:needs_human, jira:needs_human)
-- `NEEDS_INFO` + `info_provided` → INPUT_CHECK (no side effects)
+- `NEEDS_INFO` + `info_provided` → one of INPUT_CHECK, BUILD_RUNNING (no side effects)
 - `SPEC_RUNNING` + `spec_ready` → AWAITING_SPEC_APPROVAL (comment:spec_ready, jira:spec_review)
 - `AWAITING_SPEC_APPROVAL` + `spec_approved` → BUILD_RUNNING (comment:spec_approved)
 - `AWAITING_SPEC_APPROVAL` + `spec_rejected` → SPEC_RUNNING (comment:spec_rejected)
 - `AWAITING_SPEC_APPROVAL` + `mark_stale` → STALE (comment:stale)
 - `AWAITING_SPEC_APPROVAL` + `reminder_sent` → same state (comment:reminder)
 - `BUILD_RUNNING` + `build_done` → TEST_RUNNING (no side effects)
+- `BUILD_RUNNING` + `questions_open` → NEEDS_INFO (comment:needs_info)
 - `BUILD_RUNNING` + `approval_invalidated` → AWAITING_SPEC_APPROVAL (comment:approval_invalidated)
 - `TEST_RUNNING` + `tests_passed` → CI_RUNNING (no side effects)
 - `TEST_RUNNING` + `tests_failed` → BUILD_RUNNING (no side effects)

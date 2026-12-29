@@ -33,10 +33,12 @@ export interface FactoryStore {
   insertIssue(input: NewIssue): Promise<Issue>;
   findIssueById(id: string): Promise<Issue | null>;
   findIssueByKey(jiraKey: string): Promise<Issue | null>;
+  listIssues(): Promise<Issue[]>;
   updateIssue(id: string, patch: IssuePatch): Promise<Issue>;
 
   insertRun(input: NewRun): Promise<Run>;
   findRunById(id: string): Promise<Run | null>;
+  listRuns(): Promise<Run[]>;
   listRunsByIssue(issueId: string): Promise<Run[]>;
   findActiveRunByIssue(issueId: string): Promise<Run | null>;
   countActiveRunsForProject(jiraProject: string): Promise<number>;

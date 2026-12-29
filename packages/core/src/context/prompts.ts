@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { truncateMiddle } from '../agent/truncate.js';
 import { untrusted } from '../prompts/untrusted.js';
 import { PROMPT_VERSION, type StageContext } from './types.js';
@@ -9,13 +10,22 @@ const cache = new Map<string, string>();
 export function promptTemplate(name: string, fallback: string): string {
   const cached = cache.get(name);
   if (cached) return cached;
-  try {
-    const text = readFileSync(resolve(process.cwd(), 'prompts', name, 'system.md'), 'utf8').trim();
-    cache.set(name, text);
-    return text;
-  } catch {
-    return fallback;
+  const roots = [
+    process.env.PROMPTS_DIR,
+    resolve(process.cwd(), 'prompts'),
+    resolve(process.cwd(), '../../prompts'),
+    resolve(dirname(fileURLToPath(import.meta.url)), '../../../../prompts'),
+  ].filter((root): root is string => Boolean(root));
+  for (const root of roots) {
+    try {
+      const text = readFileSync(resolve(root, name, 'system.md'), 'utf8').trim();
+      cache.set(name, text);
+      return text;
+    } catch {
+      continue;
+    }
   }
+  return fallback;
 }
 
 function block(label: string, content: string | null | undefined, maxChars = 12_000): string {

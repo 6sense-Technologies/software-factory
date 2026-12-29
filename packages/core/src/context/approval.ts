@@ -31,11 +31,14 @@ export function authorizedSpec(
     );
   });
   if (readyIndex < 0) {
-    if (specs.filter((item) => item.kind === 'spec').length !== 1) return null;
     const approvedIndex = lastIndex(ordered, (event) => event.kind === 'spec_approved');
     if (approvedIndex < 0) return null;
     if (ordered.slice(approvedIndex + 1).some((event) => event.kind === 'spec_rejected'))
       return null;
+    const answered = ordered
+      .slice(approvedIndex + 1)
+      .some((event) => event.kind === 'info_provided');
+    if (!answered && specs.filter((item) => item.kind === 'spec').length !== 1) return null;
     return { version: latest.version, sha256: latest.sha256 };
   }
   const afterReady = ordered.slice(readyIndex + 1);
@@ -45,12 +48,17 @@ export function authorizedSpec(
   if (between.some((event) => event.kind === 'spec_rejected' || event.kind === 'spec_ready'))
     return null;
   const afterApproval = afterReady.slice(approvedOffset + 1);
-  if (
-    afterApproval.some((event) => event.kind === 'spec_rejected' || event.kind === 'spec_ready')
-  ) {
+  if (afterApproval.some((event) => event.kind === 'spec_rejected' || event.kind === 'spec_ready')) {
     return null;
   }
   return { version: latest.version, sha256: latest.sha256 };
+}
+
+export function specWasApproved(events: readonly RunEvent[]): boolean {
+  const ordered = orderByPosition(events);
+  const approvedIndex = lastIndex(ordered, (event) => event.kind === 'spec_approved');
+  if (approvedIndex < 0) return false;
+  return !ordered.slice(approvedIndex + 1).some((event) => event.kind === 'spec_rejected');
 }
 
 export interface RejectedSpec {

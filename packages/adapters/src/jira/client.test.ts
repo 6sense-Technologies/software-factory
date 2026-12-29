@@ -13,7 +13,9 @@ describe('jira client', () => {
       if (url.endsWith('/transitions') && (init?.method ?? 'GET') === 'GET') {
         return Response.json({ transitions: [{ id: '11', name: 'In Review' }] });
       }
-      if (url.includes('/comment') && init?.method === 'POST') {
+      if (url.includes('/comment') && (init?.method === 'POST' || init?.method === 'PUT')) {
+        const payload = JSON.parse(String(init.body)) as { body?: { type?: string } };
+        if (payload.body?.type !== 'doc') return new Response('missing body', { status: 400 });
         return Response.json({ id: 'c1' });
       }
       if (url.includes('/issue/PROJ-1') && (init?.method ?? 'GET') === 'GET') {

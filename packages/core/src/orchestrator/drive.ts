@@ -1,3 +1,5 @@
+import { specWasApproved } from '../context/approval.js';
+import { orderByPosition } from '../context/events.js';
 import { sha256 } from '../context/hash.js';
 import { openStage } from '../context/open.js';
 import { isTerminal, isWaitState } from '../domain/states.js';
@@ -5,6 +7,9 @@ import type { Artifact, Run } from '../domain/types.js';
 import type { FactoryStore } from '../ports/repository.js';
 import { commentMarker, upsertMarkedComment, type JiraPort } from '../ports/jira.js';
 import { stageFor, type PipelinePorts, type SavedArtifact } from '../stages/pipeline.js';
+import { prepareSandbox } from '../sandbox/prepare.js';
+import { workBranch } from '../scm/branch.js';
+import { applyOpenQuestionAnswers, extractOpenQuestions } from '../validation/spec.js';
 import { transition, type TransitionEvent } from './transition.js';
 import { redactSecrets } from '../security/secrets.js';
 import { statusNameFor, type StatusMap } from './status.js';
@@ -59,9 +64,21 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
       await applyEffects(stopped.run, stopped.sideEffects, deps);
       return stopped.run;
     }
+    if (run.state === 'BUILD_RUNNING') {
+      run = await settleApprovedSpec(run, deps);
+      if (run.state !== 'BUILD_RUNNING') return run;
+    }
     const needsSandbox =
       run.state === 'BUILD_RUNNING' || run.state === 'TEST_RUNNING' || run.state === 'CI_RUNNING';
     const repo = deps.project.repos[0];
+    if (needsSandbox) {
+      await deps.scm.ensureCheckout({ baseBranch: repo?.base_branch ?? 'main' });
+      await deps.scm.ensureWorkBranch({
+        repo: repo?.repo ?? '',
+        baseBranch: repo?.base_branch ?? 'main',
+        branch: workBranch(deps.issue.key),
+      });
+    }
     const opened = await openStage(run, {
       store: deps.store,
       artifacts: deps.artifacts,
@@ -71,19 +88,27 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
       modelStrong: deps.modelStrong,
       modelCheap: deps.modelCheap,
     });
-    if (needsSandbox && !opened.block) {
-      await deps.sandbox.start({
-        image: repo?.sandbox_image ?? 'factory-sandbox:node22',
-        repoUrl: `https://github.com/${repo?.repo ?? 'org/repo'}.git`,
-        ref: repo?.base_branch ?? 'main',
-        limits: { cpus: 1, memoryMb: 1024, pids: 256, diskMb: 1536 },
-        ...(deps.workspaceDir ? { syncDir: deps.workspaceDir } : {}),
-        network: 'none',
-        labels: { runId: run.id, stage: run.state, createdAt: new Date().toISOString() },
-      });
-    }
+    let sandboxStarted = false;
     let outcome;
     try {
+      if (needsSandbox && !opened.block) {
+        await deps.sandbox.start({
+          image: repo?.sandbox_image ?? 'factory-sandbox:node22',
+          repoUrl: `https://github.com/${repo?.repo ?? 'org/repo'}.git`,
+          ref: repo?.base_branch ?? 'main',
+          limits: { cpus: 1, memoryMb: 1024, pids: 256, diskMb: 1536 },
+          ...(deps.workspaceDir ? { syncDir: deps.workspaceDir } : {}),
+          network: run.state === 'TEST_RUNNING' ? 'none' : 'allowlist',
+          labels: { runId: run.id, stage: run.state, createdAt: new Date().toISOString() },
+        });
+        sandboxStarted = true;
+        if (run.state === 'BUILD_RUNNING' || run.state === 'CI_RUNNING') {
+          const commands = [repo?.test_command, repo?.lint_command, repo?.typecheck_command].filter(
+            (command): command is string => Boolean(command),
+          );
+          await prepareSandbox(deps.sandbox, commands);
+        }
+      }
       outcome = opened.block
         ? {
             event: {
@@ -95,7 +120,7 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
           }
         : await stageFor(run, { ...deps, context: opened.context });
     } finally {
-      if (needsSandbox && !opened.block) await deps.sandbox.destroy();
+      if (sandboxStarted) await deps.sandbox.destroy();
     }
     const saved: Array<{ kind: string; version: number; sha256: string }> = [];
     for (const artifact of outcome.artifacts) {
@@ -129,6 +154,44 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
     run = moved.run;
   }
   return run;
+}
+
+async function settleApprovedSpec(run: Run, deps: DriveDeps): Promise<Run> {
+  const events = orderByPosition(await deps.store.listEvents(run.id));
+  if (!specWasApproved(events)) return run;
+  const specs = await deps.store.listArtifactsByRun(run.id, 'spec');
+  const latest = [...specs].sort((a, b) => a.version - b.version).at(-1);
+  if (!latest) return run;
+  let markdown = (await deps.artifacts.get(latest.storagePath)).toString('utf8');
+  const answered = events.some(
+    (event, index) =>
+      event.kind === 'info_provided' &&
+      events.slice(0, index).some((prior) => prior.kind === 'spec_approved'),
+  );
+  if (answered && extractOpenQuestions(markdown).length > 0) {
+    const answers = deps.issue.comments
+      .map((comment) => comment.body.trim())
+      .filter((body) => body.length > 0 && !body.includes('[factory:run='))
+      .join('\n\n');
+    if (answers.length > 0) {
+      markdown = applyOpenQuestionAnswers(markdown, answers);
+      const saved = await persistArtifact(
+        run,
+        { kind: 'spec', version: latest.version + 1, ext: 'md', content: markdown },
+        deps,
+      );
+      if (saved) await deps.store.updateIssue(run.issueId, { currentSpecVersion: saved.version });
+    }
+  }
+  const questions = extractOpenQuestions(markdown);
+  if (questions.length === 0) return run;
+  const moved = await transition(
+    run,
+    { type: 'questions_open', actor: 'system', reason: questions.join(' ') },
+    deps.store,
+  );
+  await applyEffects(moved.run, moved.sideEffects, deps);
+  return moved.run;
 }
 
 async function persistArtifact(
@@ -172,6 +235,14 @@ async function persistArtifact(
     }
     throw error;
   }
+}
+
+export async function applyRunEffects(
+  run: Run,
+  effects: ReadonlyArray<{ kind: string; template?: string; statusKey?: string; job?: string }>,
+  deps: DriveDeps,
+): Promise<void> {
+  await applyEffects(run, effects, deps);
 }
 
 async function applyEffects(

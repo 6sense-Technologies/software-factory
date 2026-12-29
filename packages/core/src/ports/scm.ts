@@ -19,6 +19,7 @@ export interface PullRequestRef {
 }
 
 export interface ScmPort {
+  ensureCheckout(input: { baseBranch: string }): Promise<void>;
   ensureWorkBranch(input: {
     repo: string;
     baseBranch: string;

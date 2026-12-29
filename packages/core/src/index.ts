@@ -117,7 +117,7 @@ export { renderStateMachine } from './orchestrator/render.js';
 export { RUN_EVENTS, TRANSITIONS, findEdge } from './orchestrator/table.js';
 export type { RunEventName, SideEffect, TransitionEdge } from './orchestrator/table.js';
 export { applyFollowUp } from './orchestrator/follow-up.js';
-export { driveRun } from './orchestrator/drive.js';
+export { applyRunEffects, driveRun } from './orchestrator/drive.js';
 export type { DriveDeps } from './orchestrator/drive.js';
 export { planTransition, transition } from './orchestrator/transition.js';
 export type {
@@ -129,7 +129,12 @@ export type {
 
 export { sha256 } from './context/hash.js';
 export { canonicalEvent, orderByPosition, payloadReason, payloadSpecs } from './context/events.js';
-export { approvalAuthorizes, authorizedSpec, rejectedSpec } from './context/approval.js';
+export {
+  approvalAuthorizes,
+  authorizedSpec,
+  rejectedSpec,
+  specWasApproved,
+} from './context/approval.js';
 export { PROMPT_VERSION, knowledgeVersion, stageAttempt } from './context/types.js';
 export type { StageContext, ArtifactView, KnowledgeView } from './context/types.js';
 export {
@@ -158,8 +163,24 @@ export type { AcceptedWebhook } from './intake/accept.js';
 export { signBody, verifySignature } from './intake/signature.js';
 export { formatDoctor, runDoctor } from './doctor/doctor.js';
 export type { DoctorCheck } from './doctor/doctor.js';
-export { envSchema, projectSchema, projectsFileSchema } from './config/schema.js';
-export type { FactoryEnv, ProjectConfig, ProjectsFile } from './config/schema.js';
+export {
+  connectionsSchema,
+  envSchema,
+  operatorConfigSchema,
+  operatorProjectSchema,
+  projectSchema,
+  projectsFileSchema,
+} from './config/schema.js';
+export type {
+  ConnectionsFile,
+  FactoryEnv,
+  OperatorConfig,
+  OperatorProject,
+  ProjectConfig,
+  ProjectsFile,
+} from './config/schema.js';
 export { RateLimiter } from './security/rate-limit.js';
 export { gateAction, processRunJob, sweepStuckRuns } from './worker/process.js';
 export type { RunJobHandler } from './worker/process.js';
+export { budgetFromProject, ensureTriggeredRun } from './worker/start.js';
+export { prepareSandbox, sandboxEnv } from './sandbox/prepare.js';

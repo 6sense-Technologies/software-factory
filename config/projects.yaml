@@ -1,18 +1,24 @@
 projects:
-  PROJ:
+  KAN:
     repos:
-      - repo: org/backend
+      - repo: zihadihaque-6sensehq/demo-service
         base_branch: main
-        test_command: pnpm test
-        lint_command: pnpm test
-        typecheck_command: pnpm test
-        allowed_paths: ['src/', 'test/']
-        forbidden_paths: ['.github/', 'infra/', '**/*.env*']
+        test_command: npm run build
+        lint_command: npm run build
+        typecheck_command: npm run build
+        allowed_paths:
+          - src/
+          - test/
+        forbidden_paths:
+          - .github/
+          - infra/
+          - "**/*.env*"
         sandbox_image: factory-sandbox:node22
     trigger:
       label: factory
       ready_status: Ready for Factory
-    allowed_requesters: ['accountId1']
+    allowed_requesters:
+      - 712020:0c725483-b922-49c0-9c0e-c51e64245ca3
     limits:
       max_concurrent_runs: 2
       max_cost_usd_per_run: 5
@@ -26,4 +32,18 @@ projects:
       in_review: In Review
       needs_human: Needs Human
       changes_requested: Changes Requested
-    high_risk_areas: ['auth', 'payments', 'migrations', 'infra', 'secrets']
+    high_risk_areas:
+      - auth
+      - payments
+      - migrations
+      - infra
+      - secrets
+    board:
+      id: "2"
+      name: My Software Team
+    jira:
+      base_url: https://6sensehq-factory.atlassian.net
+      bot_email: zihadihaque@6sensehq.com
+      bot_account_id: 712020:0c725483-b922-49c0-9c0e-c51e64245ca3
+    github:
+      auth_mode: pat

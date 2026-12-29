@@ -72,6 +72,138 @@ describe('worker processing', () => {
     expect((await store.findRunById(run.id))?.cancelRequested).toBe(true);
   });
 
+  it('moves a needs-info run back to input check when info is provided', async () => {
+    const store = new MemoryFactoryStore();
+    const issue = await store.insertIssue({ jiraKey: 'KAN-6', jiraProject: 'KAN' });
+    const run = await store.insertRun({
+      issueId: issue.id,
+      type: 'initial',
+      budgetLimits: sampleBudget,
+      state: 'NEEDS_INFO',
+    });
+    const driven: string[] = [];
+    const result = await processRunJob(
+      { name: 'run.resume', issueKey: 'KAN-6', eventId: 'info-1', kind: 'info_provided' },
+      {
+        store,
+        queue: new MemoryQueue(),
+        workerId: 'w1',
+        lockMs: 30_000,
+        now: () => new Date('2026-01-01T00:00:00.000Z'),
+        signal: new AbortController().signal,
+        heartbeatMs: 60_000,
+        drive: async (runId) => {
+          driven.push(runId);
+        },
+      },
+    );
+    expect(result).toBe('driven');
+    expect((await store.findRunById(run.id))?.state).toBe('INPUT_CHECK');
+    expect(driven).toEqual([run.id]);
+  });
+
+  it('returns an approved run to build when post-spec questions are answered', async () => {
+    const store = new MemoryFactoryStore();
+    const issue = await store.insertIssue({ jiraKey: 'KAN-6', jiraProject: 'KAN' });
+    const run = await store.insertRun({
+      issueId: issue.id,
+      type: 'initial',
+      budgetLimits: sampleBudget,
+      state: 'NEEDS_INFO',
+    });
+    await store.appendEvent({
+      runId: run.id,
+      kind: 'spec_approved',
+      eventType: 'SPEC_APPROVED',
+      stage: 'AWAITING_SPEC_APPROVAL',
+      actor: 'jira:human',
+      payload: {},
+      attempt: 1,
+    });
+    const result = await processRunJob(
+      { name: 'run.resume', issueKey: 'KAN-6', eventId: 'info-2', kind: 'info_provided' },
+      {
+        store,
+        queue: new MemoryQueue(),
+        workerId: 'w1',
+        lockMs: 30_000,
+        now: () => new Date('2026-01-01T00:00:00.000Z'),
+        signal: new AbortController().signal,
+        heartbeatMs: 60_000,
+        drive: async () => {},
+      },
+    );
+    expect(result).toBe('driven');
+    expect((await store.findRunById(run.id))?.state).toBe('BUILD_RUNNING');
+  });
+
+  it('applies a Jira spec approval before driving', async () => {
+    const store = new MemoryFactoryStore();
+    const issue = await store.insertIssue({ jiraKey: 'KAN-6', jiraProject: 'KAN' });
+    const run = await store.insertRun({
+      issueId: issue.id,
+      type: 'initial',
+      budgetLimits: sampleBudget,
+      state: 'AWAITING_SPEC_APPROVAL',
+    });
+    await processRunJob(
+      { name: 'run.resume', issueKey: 'KAN-6', eventId: 'approve-1', kind: 'spec_approval' },
+      {
+        store,
+        queue: new MemoryQueue(),
+        workerId: 'w1',
+        lockMs: 30_000,
+        now: () => new Date('2026-01-01T00:00:00.000Z'),
+        signal: new AbortController().signal,
+        drive: async () => {},
+      },
+    );
+    expect((await store.findRunById(run.id))?.state).toBe('BUILD_RUNNING');
+  });
+
+  it('creates the issue and run for a trigger before driving', async () => {
+    const store = new MemoryFactoryStore();
+    const queue = new MemoryQueue();
+    const driven: string[] = [];
+    const result = await processRunJob(
+      { name: 'run.start', issueKey: 'KAN-6', eventId: 'evt-start', kind: 'trigger' },
+      {
+        store,
+        queue,
+        workerId: 'w1',
+        lockMs: 30_000,
+        now: () => new Date('2026-01-01T00:00:00.000Z'),
+        signal: new AbortController().signal,
+        heartbeatMs: 60_000,
+        ensureStart: async (job) => {
+          await store.insertIssue({
+            jiraKey: job.issueKey,
+            jiraProject: 'KAN',
+            repo: 'org/backend',
+            baseBranch: 'main',
+          });
+          const issue = await store.findIssueByKey(job.issueKey);
+          if (!issue) throw new Error('issue missing');
+          await store.insertRun({
+            issueId: issue.id,
+            type: 'initial',
+            budgetLimits: sampleBudget,
+            triggerEventId: job.eventId,
+          });
+        },
+        drive: async (runId) => {
+          driven.push(runId);
+        },
+      },
+    );
+    const issue = await store.findIssueByKey('KAN-6');
+    const run = issue ? await store.findActiveRunByIssue(issue.id) : null;
+    expect(result).toBe('driven');
+    expect(issue?.repo).toBe('org/backend');
+    expect(run?.triggerEventId).toBe('evt-start');
+    expect(driven).toEqual([run?.id]);
+  });
+
   it('enqueues a resume for a run whose lock has expired', async () => {
     const store = new MemoryFactoryStore();
     const issue = await store.insertIssue({ jiraKey: 'PROJ-4', jiraProject: 'PROJ' });

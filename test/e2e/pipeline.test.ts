@@ -217,6 +217,37 @@ describe('pipeline', () => {
     expect((ports.scm as FakeScm).body).toContain('passed');
   });
 
+  it('writes a spec from a free-form ticket and asks remaining questions after approval', async () => {
+    const asked = spec.replace('# Open Questions\nNone.', '# Open Questions\n- Which screen comes next?');
+    const { store, jira, run, ports } = await harness('Add a health check endpoint.', [
+      inputOk,
+      text(asked),
+      ...build,
+      ...testPass,
+    ]);
+    let current = await driveRun(run.id, { ...ports, store, jira, statuses: project.statuses });
+    expect(current.state).toBe('AWAITING_SPEC_APPROVAL');
+    await transition(current, { type: 'spec_approved', actor: 'jira:human' }, store);
+    current = await driveRun(current.id, { ...ports, store, jira, statuses: project.statuses });
+    expect(current.state).toBe('NEEDS_INFO');
+    expect(current.stateReason).toContain('Which screen comes next?');
+    ports.issue.comments.push({
+      id: 'c1',
+      authorAccountId: 'human',
+      body: 'Show the dashboard.',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await transition(
+      current,
+      { type: 'info_provided', actor: 'jira:human', target: 'BUILD_RUNNING' },
+      store,
+    );
+    current = await driveRun(current.id, { ...ports, store, jira, statuses: project.statuses });
+    expect(current.state).toBe('AWAITING_MERGE');
+    expect(await store.listArtifacts(run.issueId, 'spec')).toHaveLength(2);
+  });
+
   it('asks for information, escalates high risk, and stops injection before a pull request', async () => {
     const empty = await harness('', []);
     const needsInfo = await driveRun(empty.run.id, {

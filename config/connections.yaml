@@ -1,0 +1,6 @@
+jira:
+  base_url: https://6sensehq-factory.atlassian.net
+  bot_email: zihadihaque@6sensehq.com
+  bot_account_id: 712020:0c725483-b922-49c0-9c0e-c51e64245ca3
+github:
+  auth_mode: pat

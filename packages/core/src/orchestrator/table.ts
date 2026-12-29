@@ -25,6 +25,7 @@ export const RUN_EVENTS = [
   'fail',
   'escalate',
   'info_provided',
+  'questions_open',
   'retry',
   'mark_stale',
   'resume',
@@ -77,7 +78,13 @@ export const TRANSITIONS: readonly TransitionEdge[] = [
     sideEffects: [comment('needs_info')],
   },
   { from: 'INPUT_CHECK', event: 'high_risk', to: 'NEEDS_HUMAN', sideEffects: needsHuman },
-  { from: 'NEEDS_INFO', event: 'info_provided', to: 'INPUT_CHECK', sideEffects: [] },
+  {
+    from: 'NEEDS_INFO',
+    event: 'info_provided',
+    to: 'TARGET',
+    targets: ['INPUT_CHECK', 'BUILD_RUNNING'],
+    sideEffects: [],
+  },
   {
     from: 'SPEC_RUNNING',
     event: 'spec_ready',
@@ -109,6 +116,12 @@ export const TRANSITIONS: readonly TransitionEdge[] = [
     sideEffects: [comment('reminder')],
   },
   { from: 'BUILD_RUNNING', event: 'build_done', to: 'TEST_RUNNING', sideEffects: [] },
+  {
+    from: 'BUILD_RUNNING',
+    event: 'questions_open',
+    to: 'NEEDS_INFO',
+    sideEffects: [comment('needs_info')],
+  },
   {
     from: 'BUILD_RUNNING',
     event: 'approval_invalidated',

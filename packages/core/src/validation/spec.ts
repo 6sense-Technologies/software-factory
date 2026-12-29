@@ -105,6 +105,43 @@ export interface SpecValidation {
   errors: string[];
 }
 
+export function normalizeSpecMarkdown(markdown: string): string {
+  let next = markdown.replace(/\r\n/g, '\n');
+  for (const section of SECTIONS) {
+    const heading = new RegExp(`^#{1,3}\\s*${section}\\s*$`, 'im');
+    const plain = new RegExp(`^${section}\\s*$`, 'im');
+    next = next.replace(heading, `# ${section}`).replace(plain, `# ${section}`);
+  }
+  next = next.replace(/^#{0,3}\s*(REQ-\d+)\b(.*)$/gim, '### $1$2');
+  return next;
+}
+
+export function extractOpenQuestions(markdown: string): string[] {
+  const match = /^# Open Questions\s*$/m.exec(markdown);
+  if (!match) return [];
+  const rest = markdown.slice((match.index ?? 0) + match[0].length);
+  const next = /^# /m.exec(rest);
+  const body = (next ? rest.slice(0, next.index) : rest).trim();
+  if (body.length === 0) return [];
+  if (/^(none|n\/a|no open questions)\.?$/i.test(body)) return [];
+  if (/^answered\b/i.test(body)) return [];
+  return body
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').trim())
+    .filter((line) => line.length > 0 && !/^(none|n\/a)\.?$/i.test(line));
+}
+
+export function applyOpenQuestionAnswers(markdown: string, answers: string): string {
+  const match = /^# Open Questions\s*$/m.exec(markdown);
+  const answered = `Answered:\n${answers.trim()}`;
+  if (!match) return `${markdown.trim()}\n\n# Open Questions\n${answered}\n`;
+  const start = (match.index ?? 0) + match[0].length;
+  const rest = markdown.slice(start);
+  const next = /^# /m.exec(rest);
+  const after = next ? rest.slice(next.index) : '';
+  return `${markdown.slice(0, start)}\n${answered}\n${after}`.trimEnd() + '\n';
+}
+
 export function validateSpec(markdown: string, maxChars = 100_000): SpecValidation {
   const errors: string[] = [];
   if (markdown.length === 0 || markdown.length > maxChars)
