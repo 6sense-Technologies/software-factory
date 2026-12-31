@@ -2,6 +2,7 @@ import {
   DrizzleFactoryStore,
   FilesystemArtifactStore,
   JiraClient,
+  PinoLogger,
   PromMetrics,
   applyOperatorConfig,
   createBullQueue,
@@ -47,6 +48,7 @@ function projectSecrets(
 }
 const { db } = createDb(env.DATABASE_URL);
 const metrics = new PromMetrics();
+const logger = PinoLogger.create();
 const api = {
   jiraSecret: env.JIRA_WEBHOOK_SECRET,
   githubSecret: env.GITHUB_WEBHOOK_SECRET ?? '',
@@ -56,10 +58,11 @@ const api = {
   githubSecrets: projectSecrets(Object.keys(projects.projects), 'GITHUB_WEBHOOK_SECRET'),
   projects,
   store: new DrizzleFactoryStore(db),
-  queue: createBullQueue(env.REDIS_URL),
+  queue: createBullQueue(env.REDIS_URL, logger),
+  logger,
   metrics: () => metrics.registry.metrics(),
   artifacts: new FilesystemArtifactStore(env.ARTIFACT_DIR),
-  async commentOnIssue(issueKey, projectKey, body) {
+  async commentOnIssue(issueKey: string, projectKey: string, body: string) {
     const live = await overlayEnvFile(envFile, process.env);
     const latest = await loadProjects(projectsFile);
     const connections = await loadConnections(connectionsFile, live);
@@ -124,3 +127,15 @@ if ('failed' in started) {
   process.stderr.write(`${started.failed}\n`);
   process.exit(1);
 }
+logger.info({ url: started.url }, 'api listening');
+
+process.on('unhandledRejection', (reason) => {
+  logger.error(
+    { err: reason instanceof Error ? reason.message : 'unhandled rejection' },
+    'api unhandled rejection',
+  );
+});
+process.on('uncaughtException', (error) => {
+  logger.error({ err: error.message }, 'api uncaught exception');
+  process.exit(1);
+});

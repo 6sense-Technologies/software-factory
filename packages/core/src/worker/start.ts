@@ -1,6 +1,7 @@
 import { ActiveRunExistsError, DuplicateIssueError } from '../domain/errors.js';
 import type { ProjectConfig } from '../config/schema.js';
 import type { BudgetLimits } from '../domain/types.js';
+import type { Logger } from '../ports/logger.js';
 import type { FactoryStore } from '../ports/repository.js';
 import { workBranch } from '../scm/branch.js';
 
@@ -18,6 +19,7 @@ export async function ensureTriggeredRun(input: {
   issueKey: string;
   eventId: string;
   project: ProjectConfig;
+  logger?: Logger;
 }): Promise<void> {
   const split = input.issueKey.lastIndexOf('-');
   const projectKey = split > 0 ? input.issueKey.slice(0, split) : '';
@@ -25,6 +27,7 @@ export async function ensureTriggeredRun(input: {
   if (!projectKey || !repo) throw new Error(`cannot start ${input.issueKey}`);
 
   let issue = await input.store.findIssueByKey(input.issueKey);
+  const issueExisted = Boolean(issue);
   if (!issue) {
     try {
       issue = await input.store.insertIssue({
@@ -47,17 +50,37 @@ export async function ensureTriggeredRun(input: {
       workBranch: issue.workBranch ?? workBranch(input.issueKey),
     });
   }
+  input.logger?.info(
+    {
+      issueKey: input.issueKey,
+      issueId: issue.id,
+      repo: issue.repo,
+      created: !issueExisted,
+    },
+    issueExisted ? 'issue loaded' : 'issue stored',
+  );
 
   const active = await input.store.findActiveRunByIssue(issue.id);
-  if (active) return;
+  if (active) {
+    input.logger?.info(
+      { issueKey: input.issueKey, runId: active.id, stage: active.state },
+      'run already active',
+    );
+    return;
+  }
   try {
-    await input.store.insertRun({
+    const run = await input.store.insertRun({
       issueId: issue.id,
       type: 'initial',
       budgetLimits: budgetFromProject(input.project),
       triggerEventId: input.eventId,
     });
+    input.logger?.info(
+      { issueKey: input.issueKey, runId: run.id, eventId: input.eventId },
+      'run created',
+    );
   } catch (error) {
     if (!(error instanceof ActiveRunExistsError)) throw error;
+    input.logger?.info({ issueKey: input.issueKey }, 'run already active');
   }
 }

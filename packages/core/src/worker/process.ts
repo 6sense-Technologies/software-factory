@@ -1,7 +1,8 @@
 import { specWasApproved } from '../context/approval.js';
-import type { RunState } from '../domain/states.js';
+import { isTerminal, isWaitState, type RunState } from '../domain/states.js';
 import type { Run } from '../domain/types.js';
 import { transition, type TransitionResult } from '../orchestrator/transition.js';
+import type { Logger } from '../ports/logger.js';
 import type { FactoryStore } from '../ports/repository.js';
 import type { RunJob, RunQueue } from '../ports/queue.js';
 
@@ -26,17 +27,45 @@ export interface RunJobHandler {
   heartbeatMs?: number;
   ensureStart?: (job: RunJob) => Promise<void>;
   applyEffects?: (run: Run, effects: TransitionResult['sideEffects']) => Promise<void>;
+  logger?: Logger;
 }
 
 export async function processRunJob(
   job: RunJob,
   deps: RunJobHandler,
 ): Promise<'driven' | 'locked' | 'missing' | 'cancel-flagged' | 'shutdown'> {
-  if (job.name === 'run.start') await deps.ensureStart?.(job);
+  deps.logger?.info(
+    { issueKey: job.issueKey, job: job.name, kind: job.kind, eventId: job.eventId },
+    'worker job received',
+  );
+  if (job.name === 'run.start') {
+    try {
+      await deps.ensureStart?.(job);
+    } catch (error) {
+      deps.logger?.error(
+        {
+          issueKey: job.issueKey,
+          eventId: job.eventId,
+          err: error instanceof Error ? error.message : 'start failed',
+        },
+        'worker start failed',
+      );
+      throw error;
+    }
+  }
   const issue = await deps.store.findIssueByKey(job.issueKey);
-  if (!issue) return 'missing';
+  if (!issue) {
+    deps.logger?.warn({ issueKey: job.issueKey, job: job.name }, 'worker job missing issue');
+    return 'missing';
+  }
   let active = await deps.store.findActiveRunByIssue(issue.id);
-  if (!active) return 'missing';
+  if (!active) {
+    deps.logger?.warn(
+      { issueKey: job.issueKey, job: job.name, issueId: issue.id },
+      'worker job missing run',
+    );
+    return 'missing';
+  }
   if (job.kind === 'info_provided' && active.state === 'NEEDS_INFO') {
     const approved = specWasApproved(await deps.store.listEvents(active.id));
     const moved = await transition(
@@ -100,6 +129,10 @@ export async function processRunJob(
     active.lockExpiresAt > now
   ) {
     await deps.queue.enqueue({ ...job, delayMs: 1_000 });
+    deps.logger?.info(
+      { issueKey: job.issueKey, runId: active.id, lockedBy: active.lockedBy },
+      'worker job locked',
+    );
     return 'locked';
   }
   const hold = () =>
@@ -113,13 +146,57 @@ export async function processRunJob(
   };
   deps.signal.addEventListener('abort', onAbort);
   try {
-    await deps.drive(active.id, deps.signal);
+    deps.logger?.info(
+      { issueKey: job.issueKey, runId: active.id, stage: active.state },
+      'run drive started',
+    );
+    try {
+      await deps.drive(active.id, deps.signal);
+    } catch (error) {
+      deps.logger?.error(
+        {
+          issueKey: job.issueKey,
+          runId: active.id,
+          stage: active.state,
+          err: error instanceof Error ? error.message : 'drive failed',
+        },
+        'run drive failed',
+      );
+      throw error;
+    }
+    const finished = await deps.store.findRunById(active.id);
+    deps.logger?.info(
+      {
+        issueKey: job.issueKey,
+        runId: active.id,
+        stage: finished?.state ?? active.state,
+        result: 'driven',
+      },
+      'worker job finished',
+    );
     return 'driven';
   } finally {
     clearInterval(timer);
     deps.signal.removeEventListener('abort', onAbort);
     await deps.store.clearLock(active.id, deps.workerId);
   }
+}
+
+export async function escalateFailedRun(
+  store: FactoryStore,
+  runId: string,
+  reason: string,
+): Promise<TransitionResult | null> {
+  const latest = await store.findRunById(runId);
+  if (!latest) return null;
+  if (isWaitState(latest.state) || isTerminal(latest.state)) {
+    return { run: latest, sideEffects: [] };
+  }
+  return transition(
+    latest,
+    { type: 'escalate', actor: 'system', reason: reason.slice(0, 300) },
+    store,
+  );
 }
 
 async function retryTarget(store: FactoryStore, run: Run): Promise<RunState> {

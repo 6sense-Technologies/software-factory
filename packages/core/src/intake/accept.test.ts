@@ -64,6 +64,41 @@ describe('webhook intake', () => {
     expect(queue.jobs).toHaveLength(1);
   });
 
+  it('retries an unprocessed webhook after the queue rejects the first enqueue', async () => {
+    const raw = Buffer.from('{"webhookEvent":"jira:issue_updated"}');
+    const store = new MemoryFactoryStore();
+    let attempts = 0;
+    const jobs: string[] = [];
+    const queue = {
+      async enqueue(job: { eventId: string }) {
+        attempts += 1;
+        if (attempts === 1) throw new Error('redis unavailable');
+        jobs.push(job.eventId);
+      },
+    };
+    await expect(
+      acceptWebhook({
+        raw,
+        signature: signBody(secret, raw),
+        secret,
+        event: event(),
+        store,
+        queue,
+      }),
+    ).rejects.toThrow('redis unavailable');
+    const retry = await acceptWebhook({
+      raw,
+      signature: signBody(secret, raw),
+      secret,
+      event: event(),
+      store,
+      queue,
+    });
+    expect(retry.status).toBe(200);
+    expect(retry.ignored).toBeUndefined();
+    expect(jobs).toHaveLength(1);
+  });
+
   it('rejects an oversized body before the signature matters', async () => {
     const raw = Buffer.alloc(32);
     const result = await acceptWebhook({

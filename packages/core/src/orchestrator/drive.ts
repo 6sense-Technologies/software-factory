@@ -3,7 +3,7 @@ import { specWasApproved } from '../context/approval.js';
 import { orderByPosition } from '../context/events.js';
 import { sha256 } from '../context/hash.js';
 import { openStage } from '../context/open.js';
-import { isTerminal, isWaitState } from '../domain/states.js';
+import { isTerminal, isWaitState, type RunState } from '../domain/states.js';
 import type { Artifact, Run } from '../domain/types.js';
 import type { FactoryStore } from '../ports/repository.js';
 import { commentMarker, upsertMarkedComment, type JiraPort } from '../ports/jira.js';
@@ -49,133 +49,167 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
       stage: () => currentStage,
     }),
   };
-  if (run.state === 'RECEIVED') {
-    const started = await transition(run, { type: 'start', actor: 'system' }, deps.store);
-    run = started.run;
-    currentStage = run.state;
-  }
-  while (!isWaitState(run.state) && !isTerminal(run.state)) {
-    const latest = await deps.store.findRunById(run.id);
-    if (!latest) throw new Error(`run ${run.id} disappeared`);
-    run = latest;
-    currentStage = run.state;
-    if (run.cancelRequested) {
-      const cancelled = await transition(
-        run,
-        { type: 'cancel', actor: 'system', reason: 'cancel requested' },
-        deps.store,
-      );
-      await applyEffects(cancelled.run, cancelled.sideEffects, metered);
-      return cancelled.run;
-    }
-    if (run.costUsd > run.budgetLimits.maxCostUsd) {
-      const stopped = await transition(
-        run,
-        { type: 'escalate', actor: 'system', reason: 'cost budget exceeded' },
-        deps.store,
-      );
-      await applyEffects(stopped.run, stopped.sideEffects, metered);
-      return stopped.run;
-    }
-    if (run.state === 'BUILD_RUNNING') {
-      run = await settleApprovedSpec(run, metered);
-      if (run.state !== 'BUILD_RUNNING') return run;
+  try {
+    if (run.state === 'RECEIVED') {
+      const started = await transition(run, { type: 'start', actor: 'system' }, deps.store);
+      run = started.run;
       currentStage = run.state;
     }
-    const needsSandbox =
-      run.state === 'BUILD_RUNNING' || run.state === 'TEST_RUNNING' || run.state === 'CI_RUNNING';
-    const repo = deps.project.repos[0];
-    if (needsSandbox) {
-      await deps.scm.ensureCheckout({ baseBranch: repo?.base_branch ?? 'main' });
-      await deps.scm.ensureWorkBranch({
-        repo: repo?.repo ?? '',
-        baseBranch: repo?.base_branch ?? 'main',
-        branch: workBranch(deps.issue.key),
+    while (!isWaitState(run.state) && !isTerminal(run.state)) {
+      const latest = await deps.store.findRunById(run.id);
+      if (!latest) throw new Error(`run ${run.id} disappeared`);
+      run = latest;
+      currentStage = run.state;
+      run = await driveStage(run, metered, (stage) => {
+        currentStage = stage;
       });
     }
-    const opened = await openStage(run, {
-      store: metered.store,
-      artifacts: metered.artifacts,
-      project: metered.project,
-      issueKey: metered.issue.key,
-      scm: metered.scm,
-      modelStrong: metered.modelStrong,
-      modelCheap: metered.modelCheap,
-    });
-    let sandboxStarted = false;
-    let outcome;
-    try {
-      if (needsSandbox && !opened.block) {
-        await deps.sandbox.start({
-          image: repo?.sandbox_image ?? 'factory-sandbox:node22',
-          repoUrl: `https://github.com/${repo?.repo ?? 'org/repo'}.git`,
-          ref: repo?.base_branch ?? 'main',
-          limits: { cpus: 1, memoryMb: 1024, pids: 256, diskMb: 1536 },
-          ...(deps.workspaceDir ? { syncDir: deps.workspaceDir } : {}),
-          network: run.state === 'TEST_RUNNING' ? 'none' : 'allowlist',
-          labels: { runId: run.id, stage: run.state, createdAt: new Date().toISOString() },
-        });
-        sandboxStarted = true;
-        if (run.state === 'BUILD_RUNNING' || run.state === 'CI_RUNNING') {
-          const commands = [repo?.test_command, repo?.lint_command, repo?.typecheck_command].filter(
-            (command): command is string => Boolean(command),
-          );
-          await prepareSandbox(deps.sandbox, commands);
-        }
-      }
-      outcome = opened.block
-        ? {
-            event: {
-              type: opened.block.type,
-              actor: 'system' as const,
-              reason: opened.block.reason,
-            },
-            artifacts: [],
-          }
-        : await stageFor(run, { ...metered, context: opened.context });
-    } finally {
-      if (sandboxStarted) await deps.sandbox.destroy();
-    }
-    const saved: Array<{ kind: string; version: number; sha256: string }> = [];
-    for (const artifact of outcome.artifacts) {
-      const row = await persistArtifact(run, artifact, metered);
-      if (!row) continue;
-      saved.push({ kind: row.kind, version: row.version, sha256: row.sha256 });
-      if (row.kind === 'spec') {
-        await deps.store.updateIssue(run.issueId, { currentSpecVersion: row.version });
-      }
-    }
-    const event = withAttempt(run, outcome.event);
-    const attemptCounts = { ...run.attemptCounts };
-    if (run.state === 'INPUT_CHECK') attemptCounts.input = (run.attemptCounts.input ?? 0) + 1;
-    if (run.state === 'SPEC_RUNNING') attemptCounts.spec = (run.attemptCounts.spec ?? 0) + 1;
-    if (run.state === 'BUILD_RUNNING') {
-      attemptCounts.buildGeneration = (run.attemptCounts.buildGeneration ?? 0) + 1;
-    }
-    if (event.type === 'tests_failed' || event.type === 'ci_failed') {
-      attemptCounts.build = (run.attemptCounts.build ?? 0) + 1;
-    }
-    const moved = await transition(
-      run,
-      { ...event, payload: { ...(event.payload ?? {}), artifacts: saved } },
+    return run;
+  } catch (error) {
+    deps.logger.error(
       {
-        async commitTransition(input) {
-          return deps.store.commitTransition({ ...input, patch: { attemptCounts } });
-        },
+        runId: run.id,
+        issueKey: deps.issue.key,
+        stage: run.state,
+        err: error instanceof Error ? error.message : 'stage failed',
       },
+      'stage failed',
     );
-    await applyEffects(moved.run, moved.sideEffects, metered);
-    if (event.type === 'pr_opened' && event.reason) {
-      const prNumber = Number(/\/pull\/(\d+)/.exec(event.reason)?.[1] ?? '');
-      await deps.store.updateIssue(run.issueId, {
-        prUrl: event.reason,
-        ...(Number.isFinite(prNumber) && prNumber > 0 ? { prNumber } : {}),
-      });
-    }
-    run = moved.run;
-    currentStage = run.state;
+    throw error;
   }
-  return run;
+}
+
+async function driveStage(
+  run: Run,
+  deps: DriveDeps,
+  setStage: (stage: RunState) => void,
+): Promise<Run> {
+  if (run.cancelRequested) {
+    const cancelled = await transition(
+      run,
+      { type: 'cancel', actor: 'system', reason: 'cancel requested' },
+      deps.store,
+    );
+    await applyEffects(cancelled.run, cancelled.sideEffects, deps);
+    return cancelled.run;
+  }
+  if (run.costUsd > run.budgetLimits.maxCostUsd) {
+    const stopped = await transition(
+      run,
+      { type: 'escalate', actor: 'system', reason: 'cost budget exceeded' },
+      deps.store,
+    );
+    await applyEffects(stopped.run, stopped.sideEffects, deps);
+    return stopped.run;
+  }
+  if (run.state === 'BUILD_RUNNING') {
+    run = await settleApprovedSpec(run, deps);
+    if (run.state !== 'BUILD_RUNNING') return run;
+    setStage(run.state);
+  }
+  const needsSandbox =
+    run.state === 'BUILD_RUNNING' || run.state === 'TEST_RUNNING' || run.state === 'CI_RUNNING';
+  const repo = deps.project.repos[0];
+  if (needsSandbox) {
+    await deps.scm.ensureCheckout({ baseBranch: repo?.base_branch ?? 'main' });
+    await deps.scm.ensureWorkBranch({
+      repo: repo?.repo ?? '',
+      baseBranch: repo?.base_branch ?? 'main',
+      branch: workBranch(deps.issue.key),
+    });
+  }
+  const opened = await openStage(run, {
+    store: deps.store,
+    artifacts: deps.artifacts,
+    project: deps.project,
+    issueKey: deps.issue.key,
+    scm: deps.scm,
+    modelStrong: deps.modelStrong,
+    modelCheap: deps.modelCheap,
+  });
+  let sandboxStarted = false;
+  let outcome;
+  deps.logger.info({ runId: run.id, issueKey: deps.issue.key, stage: run.state }, 'stage started');
+  try {
+    if (needsSandbox && !opened.block) {
+      await deps.sandbox.start({
+        image: repo?.sandbox_image ?? 'factory-sandbox:node22',
+        repoUrl: `https://github.com/${repo?.repo ?? 'org/repo'}.git`,
+        ref: repo?.base_branch ?? 'main',
+        limits: { cpus: 1, memoryMb: 1024, pids: 256, diskMb: 1536 },
+        ...(deps.workspaceDir ? { syncDir: deps.workspaceDir } : {}),
+        network: run.state === 'TEST_RUNNING' ? 'none' : 'allowlist',
+        labels: { runId: run.id, stage: run.state, createdAt: new Date().toISOString() },
+      });
+      sandboxStarted = true;
+      if (run.state === 'BUILD_RUNNING' || run.state === 'CI_RUNNING') {
+        const commands = [repo?.test_command, repo?.lint_command, repo?.typecheck_command].filter(
+          (command): command is string => Boolean(command),
+        );
+        await prepareSandbox(deps.sandbox, commands);
+      }
+    }
+    outcome = opened.block
+      ? {
+          event: {
+            type: opened.block.type,
+            actor: 'system' as const,
+            reason: opened.block.reason,
+          },
+          artifacts: [],
+        }
+      : await stageFor(run, { ...deps, context: opened.context });
+  } finally {
+    if (sandboxStarted) await deps.sandbox.destroy();
+  }
+  const saved: Array<{ kind: string; version: number; sha256: string }> = [];
+  for (const artifact of outcome.artifacts) {
+    const row = await persistArtifact(run, artifact, deps);
+    if (!row) continue;
+    saved.push({ kind: row.kind, version: row.version, sha256: row.sha256 });
+    if (row.kind === 'spec') {
+      await deps.store.updateIssue(run.issueId, { currentSpecVersion: row.version });
+    }
+  }
+  const event = withAttempt(run, outcome.event);
+  const attemptCounts = { ...run.attemptCounts };
+  if (run.state === 'INPUT_CHECK') attemptCounts.input = (run.attemptCounts.input ?? 0) + 1;
+  if (run.state === 'SPEC_RUNNING') attemptCounts.spec = (run.attemptCounts.spec ?? 0) + 1;
+  if (run.state === 'BUILD_RUNNING') {
+    attemptCounts.buildGeneration = (run.attemptCounts.buildGeneration ?? 0) + 1;
+  }
+  if (event.type === 'tests_failed' || event.type === 'ci_failed') {
+    attemptCounts.build = (run.attemptCounts.build ?? 0) + 1;
+  }
+  const moved = await transition(
+    run,
+    { ...event, payload: { ...(event.payload ?? {}), artifacts: saved } },
+    {
+      async commitTransition(input) {
+        return deps.store.commitTransition({ ...input, patch: { attemptCounts } });
+      },
+    },
+  );
+  await applyEffects(moved.run, moved.sideEffects, deps);
+  deps.logger.info(
+    {
+      runId: moved.run.id,
+      issueKey: deps.issue.key,
+      stage: moved.run.state,
+      event: event.type,
+      reason: event.reason,
+    },
+    'stage finished',
+  );
+  if (event.type === 'pr_opened' && event.reason) {
+    const prNumber = Number(/\/pull\/(\d+)/.exec(event.reason)?.[1] ?? '');
+    await deps.store.updateIssue(run.issueId, {
+      prUrl: event.reason,
+      ...(Number.isFinite(prNumber) && prNumber > 0 ? { prNumber } : {}),
+    });
+  }
+  setStage(moved.run.state);
+  return moved.run;
 }
 
 async function settleApprovedSpec(run: Run, deps: DriveDeps): Promise<Run> {

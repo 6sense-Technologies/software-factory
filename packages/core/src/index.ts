@@ -191,7 +191,7 @@ export type {
   ProjectsFile,
 } from './config/schema.js';
 export { RateLimiter } from './security/rate-limit.js';
-export { gateAction, processRunJob, sweepStuckRuns } from './worker/process.js';
+export { escalateFailedRun, gateAction, processRunJob, sweepStuckRuns } from './worker/process.js';
 export type { RunJobHandler } from './worker/process.js';
 export { budgetFromProject, ensureTriggeredRun } from './worker/start.js';
 export { prepareSandbox, sandboxEnv } from './sandbox/prepare.js';

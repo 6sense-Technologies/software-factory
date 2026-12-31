@@ -204,6 +204,37 @@ describe('worker processing', () => {
     expect(driven).toEqual([run?.id]);
   });
 
+  it('clears the lock and rethrows when drive fails so the job can retry', async () => {
+    const store = new MemoryFactoryStore();
+    const issue = await store.insertIssue({ jiraKey: 'PROJ-9', jiraProject: 'PROJ' });
+    const run = await store.insertRun({
+      issueId: issue.id,
+      type: 'initial',
+      budgetLimits: sampleBudget,
+      state: 'SPEC_RUNNING',
+    });
+    await expect(
+      processRunJob(
+        { name: 'run.resume', issueKey: 'PROJ-9', eventId: 'e-fail', kind: 'resume' },
+        {
+          store,
+          queue: new MemoryQueue(),
+          workerId: 'w1',
+          lockMs: 30_000,
+          now: () => new Date('2026-01-01T00:00:00.000Z'),
+          signal: new AbortController().signal,
+          heartbeatMs: 60_000,
+          drive: async () => {
+            throw new Error('model unavailable');
+          },
+        },
+      ),
+    ).rejects.toThrow('model unavailable');
+    const latest = await store.findRunById(run.id);
+    expect(latest?.state).toBe('SPEC_RUNNING');
+    expect(latest?.lockedBy).toBeNull();
+  });
+
   it('enqueues a resume for a run whose lock has expired', async () => {
     const store = new MemoryFactoryStore();
     const issue = await store.insertIssue({ jiraKey: 'PROJ-4', jiraProject: 'PROJ' });

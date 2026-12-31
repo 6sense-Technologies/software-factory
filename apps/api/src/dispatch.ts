@@ -11,6 +11,7 @@ import {
   type ArtifactStore,
   type FactoryStore,
   type Issue,
+  type Logger,
   type ProjectsFile,
   type Run,
   type RunQueue,
@@ -87,6 +88,7 @@ export interface ApiDeps {
   };
   maxBytes?: number;
   now?: () => number;
+  logger?: Logger;
 }
 
 function json(status: number, value: unknown): ApiResult {
@@ -123,7 +125,12 @@ async function decideSpec(
   if (raw.byteLength > 0) {
     try {
       const parsed = JSON.parse(raw.toString('utf8')) as unknown;
-      if (parsed && typeof parsed === 'object' && 'comment' in parsed && typeof parsed.comment === 'string') {
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'comment' in parsed &&
+        typeof parsed.comment === 'string'
+      ) {
         comment = parsed.comment.trim();
       }
     } catch {
@@ -179,6 +186,31 @@ function bearer(header: string | undefined, token: string): boolean {
 }
 
 export async function dispatch(
+  deps: ApiDeps,
+  input: {
+    method: string;
+    url: string;
+    headers: Record<string, string | undefined>;
+    body: Buffer;
+    remote: string;
+  },
+): Promise<ApiResult> {
+  try {
+    return await routeRequest(deps, input);
+  } catch (error) {
+    deps.logger?.error(
+      {
+        err: error instanceof Error ? error.message : 'unknown error',
+        method: input.method,
+        url: input.url,
+      },
+      'request failed',
+    );
+    return { status: 503, body: 'unavailable', contentType: 'text/plain' };
+  }
+}
+
+async function routeRequest(
   deps: ApiDeps,
   input: {
     method: string;
@@ -337,7 +369,10 @@ export async function dispatch(
       return { status: 400, body: 'malformed', contentType: 'text/plain' };
     }
     const answer =
-      parsed && typeof parsed === 'object' && 'answer' in parsed && typeof parsed.answer === 'string'
+      parsed &&
+      typeof parsed === 'object' &&
+      'answer' in parsed &&
+      typeof parsed.answer === 'string'
         ? parsed.answer.trim()
         : '';
     if (!answer) return { status: 400, body: 'answer required', contentType: 'text/plain' };
@@ -362,9 +397,27 @@ export async function dispatch(
     return decideSpec(deps, reject[1], 'reject', input.body);
   }
   if (input.method === 'POST' && (path === '/webhooks/jira' || path === '/webhooks/github')) {
-    if (!limiterFor(deps).allow(input.remote))
+    const source = path.endsWith('jira') ? 'jira' : 'github';
+    const signatureHeader = input.headers['x-hub-signature-256']
+      ? 'x-hub-signature-256'
+      : input.headers['x-hub-signature']
+        ? 'x-hub-signature'
+        : 'missing';
+    deps.logger?.info(
+      {
+        source,
+        remote: input.remote,
+        bytes: input.body.byteLength,
+        signatureHeader,
+      },
+      'webhook received',
+    );
+    if (!limiterFor(deps).allow(input.remote)) {
+      deps.logger?.warn({ source, remote: input.remote }, 'webhook rate limited');
       return { status: 429, body: 'rate limited', contentType: 'text/plain' };
+    }
     if (input.body.byteLength > (deps.maxBytes ?? 1_000_000)) {
+      deps.logger?.warn({ source, bytes: input.body.byteLength }, 'webhook rejected');
       return { status: 413, body: 'body too large', contentType: 'text/plain' };
     }
     const secret = path.endsWith('jira') ? deps.jiraSecret : deps.githubSecret;
@@ -378,7 +431,7 @@ export async function dispatch(
         signature,
         secret,
         event: {
-          source: path.endsWith('jira') ? 'jira' : 'github',
+          source,
           externalEventId: 'malformed',
           issueKey: '',
           kind: 'ignore',
@@ -388,7 +441,9 @@ export async function dispatch(
         },
         store: deps.store,
         queue: deps.queue,
+        logger: deps.logger,
       });
+      deps.logger?.warn({ source, status: denied.status === 401 ? 401 : 400 }, 'webhook malformed');
       return {
         status: denied.status === 401 ? 401 : 400,
         body: 'malformed',
@@ -412,7 +467,10 @@ async function jira(
   parsed: unknown,
 ): Promise<ApiResult> {
   const body = jiraSchema.safeParse(parsed);
-  if (!body.success) return { status: 400, body: 'malformed', contentType: 'text/plain' };
+  if (!body.success) {
+    deps.logger?.warn({ source: 'jira' }, 'webhook malformed');
+    return { status: 400, body: 'malformed', contentType: 'text/plain' };
+  }
   const key = body.data.issue?.key ?? '';
   const projectKey = key.slice(0, key.lastIndexOf('-'));
   const project = deps.projects.projects[projectKey];
@@ -433,6 +491,27 @@ async function jira(
     changesStatus: project?.statuses.changes_requested ?? '',
     runState: active?.state ?? null,
   });
+  const authorized = Boolean(project && project.allowed_requesters.includes(actor));
+  deps.logger?.info(
+    {
+      source: 'jira',
+      issueKey: key,
+      webhookEvent: body.data.webhookEvent,
+      kind,
+      actor,
+      status: body.data.issue?.fields?.status?.name,
+      labels: body.data.issue?.fields?.labels,
+      changelog: (body.data.changelog?.items ?? []).map((item) => ({
+        field: item.field,
+        from: item.fromString,
+        to: item.toString,
+      })),
+      projectKnown: Boolean(project),
+      authorized,
+      runState: active?.state ?? null,
+    },
+    'webhook classified',
+  );
   const result = await acceptWebhook({
     raw,
     signature,
@@ -443,11 +522,12 @@ async function jira(
       issueKey: key,
       kind,
       actor,
-      authorized: Boolean(project && project.allowed_requesters.includes(actor)),
+      authorized,
       projectKnown: Boolean(project),
     },
     store: deps.store,
     queue: deps.queue,
+    logger: deps.logger,
   });
   return { status: result.status, body: result.ignored ?? 'accepted', contentType: 'text/plain' };
 }
@@ -459,10 +539,23 @@ async function github(
   parsed: unknown,
 ): Promise<ApiResult> {
   const body = githubSchema.safeParse(parsed);
-  if (!body.success) return { status: 400, body: 'malformed', contentType: 'text/plain' };
+  if (!body.success) {
+    deps.logger?.warn({ source: 'github' }, 'webhook malformed');
+    return { status: 400, body: 'malformed', contentType: 'text/plain' };
+  }
   const ref = body.data.pull_request?.head?.ref ?? '';
   const match = /^factory\/([A-Z][A-Z0-9]+-\d+)/.exec(ref);
   const projectKey = match?.[1]?.slice(0, match[1].lastIndexOf('-')) ?? '';
+  deps.logger?.info(
+    {
+      source: 'github',
+      issueKey: match?.[1] ?? '',
+      action: body.data.action,
+      ref,
+      kind: match ? 'change_request' : 'ignore',
+    },
+    'webhook classified',
+  );
   const result = await acceptWebhook({
     raw,
     signature,
@@ -478,6 +571,7 @@ async function github(
     },
     store: deps.store,
     queue: deps.queue,
+    logger: deps.logger,
   });
   return { status: result.status, body: result.ignored ?? 'accepted', contentType: 'text/plain' };
 }

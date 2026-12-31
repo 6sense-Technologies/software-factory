@@ -41,9 +41,16 @@ async function handle(deps: ApiDeps, req: IncomingMessage, res: ServerResponse):
       remote: req.socket.remoteAddress ?? 'unknown',
     });
   } catch (error) {
+    deps.logger?.error(
+      { err: error instanceof Error ? error.message : 'unknown error' },
+      'request failed',
+    );
     result = {
-      status: error instanceof Error && error.message === 'body too large' ? 413 : 500,
-      body: 'error',
+      status: error instanceof Error && error.message === 'body too large' ? 413 : 503,
+      body:
+        error instanceof Error && error.message === 'body too large'
+          ? 'body too large'
+          : 'unavailable',
       contentType: 'text/plain',
     };
   }

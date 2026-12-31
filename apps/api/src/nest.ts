@@ -24,14 +24,28 @@ async function send(
   for (const [key, value] of Object.entries(req.headers)) {
     headers[key] = Array.isArray(value) ? value[0] : value;
   }
-  const result = await dispatch(current(), {
-    method,
-    url,
-    headers,
-    body,
-    remote: req.ip ?? 'nest',
-  });
-  res.status(result.status).type(result.contentType).send(result.body);
+  try {
+    const result = await dispatch(current(), {
+      method,
+      url,
+      headers,
+      body,
+      remote: req.ip ?? 'nest',
+    });
+    res.status(result.status).type(result.contentType).send(result.body);
+  } catch (error) {
+    current().logger?.error(
+      {
+        err: error instanceof Error ? error.message : 'unknown error',
+        method,
+        url,
+      },
+      'request failed',
+    );
+    if (!res.headersSent) {
+      res.status(503).type('text/plain').send('unavailable');
+    }
+  }
 }
 
 @Controller()

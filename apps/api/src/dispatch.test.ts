@@ -438,4 +438,49 @@ describe('api dispatch', () => {
     expect(comments[0]).toContain('Spec approved from Turbine.');
     expect(api.jobs).toEqual([expect.stringMatching(/^operator-approve-/)]);
   });
+
+  it('returns 503 when enqueue fails so the webhook can be retried', async () => {
+    const api = deps();
+    api.queue = {
+      async enqueue() {
+        throw new Error('redis unavailable');
+      },
+    };
+    const raw = Buffer.from(
+      JSON.stringify({
+        webhookEvent: 'jira:issue_updated',
+        user: { accountId: 'human' },
+        issue: {
+          key: 'PROJ-1',
+          fields: { labels: ['factory'], status: { name: 'Ready for Factory' } },
+        },
+        changelog: {
+          items: [{ field: 'status', toString: 'Ready for Factory', fromString: 'Open' }],
+        },
+      }),
+    );
+    const failed = await dispatch(api, {
+      method: 'POST',
+      url: '/webhooks/jira',
+      headers: { 'x-hub-signature-256': signBody('jira-secret', raw) },
+      body: raw,
+      remote: '1',
+    });
+    expect(failed.status).toBe(503);
+    expect(failed.body).toBe('unavailable');
+    api.queue = {
+      async enqueue(job) {
+        api.jobs.push(job.eventId);
+      },
+    };
+    const retry = await dispatch(api, {
+      method: 'POST',
+      url: '/webhooks/jira',
+      headers: { 'x-hub-signature-256': signBody('jira-secret', raw) },
+      body: raw,
+      remote: '1',
+    });
+    expect(retry.status).toBe(200);
+    expect(api.jobs).toHaveLength(1);
+  });
 });

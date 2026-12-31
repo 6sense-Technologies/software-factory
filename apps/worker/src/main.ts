@@ -29,6 +29,7 @@ import {
   ensureTriggeredRun,
   formatDoctor,
   runDoctor,
+  sweepStuckRuns,
 } from '@factory/core';
 
 const envFile = process.env.ENV_FILE || '.env';
@@ -58,8 +59,9 @@ const token =
     : (env.GITHUB_PAT ?? '');
 const workRoot = path.resolve('workspaces');
 await mkdir(workRoot, { recursive: true });
-const queue = createBullQueue(env.REDIS_URL);
+const queue = createBullQueue(env.REDIS_URL, logger);
 const shutdown = new AbortController();
+logger.info({ workerId: `worker-${process.pid}` }, 'worker starting');
 const worker = startFactoryWorker(env.REDIS_URL, {
   store,
   queue,
@@ -68,6 +70,7 @@ const worker = startFactoryWorker(env.REDIS_URL, {
   now: () => new Date(),
   signal: shutdown.signal,
   heartbeatMs: 15_000,
+  logger,
   ensureStart: async (job) => {
     const latest = await loadProjects(env.PROJECTS_FILE);
     const split = job.issueKey.lastIndexOf('-');
@@ -79,6 +82,7 @@ const worker = startFactoryWorker(env.REDIS_URL, {
       issueKey: job.issueKey,
       eventId: job.eventId,
       project,
+      logger: logger.child({ issueKey: job.issueKey, eventId: job.eventId }),
     });
   },
   applyEffects: async (run, effects) => {
@@ -194,7 +198,35 @@ const worker = startFactoryWorker(env.REDIS_URL, {
   },
 });
 
-process.once('SIGTERM', () => {
+const sweepTimer = setInterval(() => {
+  if (shutdown.signal.aborted) return;
+  void sweepStuckRuns(store, queue, new Date())
+    .then((count) => {
+      if (count > 0) logger.info({ count }, 'stuck runs resumed');
+    })
+    .catch((error: unknown) => {
+      logger.error(
+        { err: error instanceof Error ? error.message : 'sweep failed' },
+        'stuck run sweep failed',
+      );
+    });
+}, 30_000);
+
+function stopWorker(): void {
   shutdown.abort();
+  clearInterval(sweepTimer);
   void worker.close().then(() => process.exit(0));
+}
+
+process.once('SIGTERM', stopWorker);
+process.once('SIGINT', stopWorker);
+process.on('unhandledRejection', (reason) => {
+  logger.error(
+    { err: reason instanceof Error ? reason.message : 'unhandled rejection' },
+    'worker unhandled rejection',
+  );
+});
+process.on('uncaughtException', (error) => {
+  logger.error({ err: error.message }, 'worker uncaught exception');
+  process.exit(1);
 });
