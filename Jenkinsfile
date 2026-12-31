@@ -125,7 +125,7 @@ pipeline {
                 [infisicalKey: 'DATABASE_URL'],
                 [infisicalKey: 'REDIS_URL'],
                 [infisicalKey: 'ADMIN_API_TOKEN'],
-                [infisicalKey: 'ANTHROPIC_API_KEY'],
+                [infisicalKey: 'OPENAI_API_KEY'],
                 [infisicalKey: 'LLM_MODEL_STRONG'],
                 [infisicalKey: 'LLM_MODEL_CHEAP'],
                 [infisicalKey: 'JIRA_BASE_URL'],
@@ -143,7 +143,7 @@ pipeline {
             requireSecret('DATABASE_URL', env.DATABASE_URL)
             requireSecret('REDIS_URL', env.REDIS_URL)
             requireSecret('ADMIN_API_TOKEN', env.ADMIN_API_TOKEN)
-            requireSecret('ANTHROPIC_API_KEY', env.ANTHROPIC_API_KEY)
+            requireSecret('OPENAI_API_KEY', env.OPENAI_API_KEY)
             requireSecret('LLM_MODEL_STRONG', env.LLM_MODEL_STRONG)
             requireSecret('LLM_MODEL_CHEAP', env.LLM_MODEL_CHEAP)
             requireSecret('JIRA_BASE_URL', env.JIRA_BASE_URL)
@@ -172,7 +172,7 @@ pipeline {
 
             env.FACTORY_HOST_PORT = env.HOST_PORT.toString().trim()
             def adminToken = env.ADMIN_API_TOKEN.toString().trim()
-            def anthropicKey = env.ANTHROPIC_API_KEY.toString().trim()
+            def openaiKey = env.OPENAI_API_KEY.toString().trim()
             def modelStrong = env.LLM_MODEL_STRONG.toString().trim()
             def modelCheap = env.LLM_MODEL_CHEAP.toString().trim()
             def jiraBaseUrl = env.JIRA_BASE_URL.toString().trim()
@@ -199,8 +199,8 @@ DATABASE_URL=${databaseUrl}
 REDIS_URL=${redisUrl}
 ARTIFACT_DIR=/srv/factory/artifacts
 ADMIN_API_TOKEN=${adminToken}
-LLM_PROVIDER=anthropic
-ANTHROPIC_API_KEY=${anthropicKey}
+LLM_PROVIDER=openai
+OPENAI_API_KEY=${openaiKey}
 LLM_MODEL_STRONG=${modelStrong}
 LLM_MODEL_CHEAP=${modelCheap}
 JIRA_BASE_URL=${jiraBaseUrl}
