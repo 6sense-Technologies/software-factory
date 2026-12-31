@@ -85,14 +85,16 @@ function issueText(issue: JiraIssue): string {
   const comments = issue.comments
     .map((comment) => comment.body.trim())
     .filter((body) => body.length > 0 && !body.includes('[factory:run='));
-  return [issue.description.trim(), ...comments].filter((part) => part.length > 0).join('\n\n');
+  return [issue.summary.trim(), issue.description.trim(), ...comments]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
 }
 
 export async function runInputCheck(run: Run, ports: PipelinePorts): Promise<StageOutcome> {
   const description = issueText(ports.issue);
   const repo = ports.project.repos.length === 1 ? ports.project.repos[0] : undefined;
   const questions: string[] = [];
-  if (description.length === 0) questions.push('The description is empty.');
+  if (description.length === 0) questions.push('The issue has no title or description.');
   if (!repo) questions.push('Which repository should the factory change?');
   const hit = riskHit(`${ports.issue.summary}\n${description}`, ports.project.high_risk_areas);
   if (hit) {
@@ -254,7 +256,7 @@ export async function runSpec(run: Run, ports: PipelinePorts): Promise<StageOutc
           role: 'user',
           content: prompt
             ? `${prompt.user}${errors.length ? `\n\n${untrusted('validator', errors.join('\n'))}` : ''}`
-            : `${untrusted('jira', ports.issue.description)}\n${errors.length ? untrusted('validator', errors.join('\n')) : ''}`,
+            : `${untrusted('jira', issueText(ports.issue))}\n${errors.length ? untrusted('validator', errors.join('\n')) : ''}`,
         },
       ],
       tools: [],

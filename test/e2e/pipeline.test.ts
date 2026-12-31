@@ -217,6 +217,16 @@ describe('pipeline', () => {
     expect((ports.scm as FakeScm).body).toContain('passed');
   });
 
+  it('writes a spec from the Jira title when the description is empty', async () => {
+    const { store, jira, run, ports } = await harness('', [inputOk, text(spec)]);
+    const current = await driveRun(run.id, { ...ports, store, jira, statuses: project.statuses });
+    expect(current.state).toBe('AWAITING_SPEC_APPROVAL');
+    const srs = await store.listArtifacts(run.issueId, 'srs');
+    expect(srs).toHaveLength(1);
+    const snapshot = await ports.artifacts.get(srs[0]!.storagePath);
+    expect(snapshot.toString()).toContain('Health check');
+  });
+
   it('writes a spec from a free-form ticket and asks remaining questions after approval', async () => {
     const asked = spec.replace('# Open Questions\nNone.', '# Open Questions\n- Which screen comes next?');
     const { store, jira, run, ports } = await harness('Add a health check endpoint.', [
@@ -250,6 +260,7 @@ describe('pipeline', () => {
 
   it('asks for information, escalates high risk, and stops injection before a pull request', async () => {
     const empty = await harness('', []);
+    empty.ports.issue.summary = '';
     const needsInfo = await driveRun(empty.run.id, {
       ...empty.ports,
       store: empty.store,

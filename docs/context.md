@@ -65,7 +65,7 @@ Project knowledge content is capped at 20,000 characters and stored in Postgres.
 
 ## Stage inputs
 
-Input check stores an `srs` snapshot and an `input_report` JSON document: summary, description, repository, missing questions, and risk.
+Input check stores an `srs` snapshot of the Jira title, description, and comments, plus an `input_report` JSON document: summary, description, repository, missing questions, and risk. A title alone is enough to continue to the spec.
 
 Spec reads that snapshot, the validation report, this project's knowledge, and the previous rejected spec plus its comment when this attempt is a revision.
 
