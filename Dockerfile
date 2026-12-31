@@ -22,4 +22,4 @@ COPY . .
 
 EXPOSE 3000
 
-CMD ["/app/node_modules/.bin/tsx", "apps/api/src/main.ts"]
+CMD ["/app/node_modules/.bin/tsx", "--tsconfig", "apps/api/tsconfig.json", "apps/api/src/main.ts"]
