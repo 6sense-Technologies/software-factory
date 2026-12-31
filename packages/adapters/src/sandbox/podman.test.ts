@@ -47,11 +47,14 @@ describe('podman sandbox', () => {
   it('removes the container when the workspace copy fails', async () => {
     const runner = new RecordingRunner((argv) => {
       if (argv[1] === 'run') return ok('id');
-      if (argv[1] === 'cp') return { exitCode: 1, stdout: '', stderr: 'missing', timedOut: false, truncated: false };
+      if (argv[1] === 'cp')
+        return { exitCode: 1, stdout: '', stderr: 'missing', timedOut: false, truncated: false };
       return ok();
     });
     const sandbox = new PodmanSandbox(runner);
-    await expect(sandbox.start({ ...start, syncDir: '/missing' })).rejects.toThrow(/sandbox sync failed/);
+    await expect(sandbox.start({ ...start, syncDir: '/missing' })).rejects.toThrow(
+      /sandbox sync failed/,
+    );
     expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['podman', 'rm', '-f']);
   });
 
@@ -69,6 +72,27 @@ describe('podman sandbox', () => {
     expect(maskSecrets('abcdef', ['abcd'])).toBe('[REDACTED]ef');
   });
 
+  it('creates parent directories before writing a new file', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv[1] === 'run') return ok('id');
+      return ok();
+    });
+    const sandbox = new PodmanSandbox(runner);
+    await sandbox.start(start);
+    await sandbox.writeFile(
+      'src/registration/registration.controller.ts',
+      Buffer.from('export {}\n'),
+    );
+    expect(
+      runner.calls.some(
+        (call) =>
+          call.includes('mkdir') &&
+          call.includes('-p') &&
+          call.includes('/workspace/src/registration'),
+      ),
+    ).toBe(true);
+  });
+
   it('lists source files and skips dependency directories', async () => {
     const runner = new RecordingRunner((argv) => {
       if (argv[1] === 'run') return ok('id');
@@ -82,6 +106,7 @@ describe('podman sandbox', () => {
     const files = await sandbox.listFiles('src/**/*.ts');
     const find = runner.calls.find((call) => call.includes('find'))?.join(' ') ?? '';
     expect(find).toContain('node_modules');
+    expect(find).toContain('.factory-bin');
     expect(find).toContain('-prune');
     expect(files).toEqual(['src/main.ts']);
     expect(await sandbox.listFiles('src/auth/*')).toEqual([]);

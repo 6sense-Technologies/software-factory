@@ -272,13 +272,14 @@ export async function dispatch(
     const run = await deps.store.findRunById(runDetail[1]);
     if (!run) return { status: 404, body: 'not found', contentType: 'text/plain' };
     const issue = await deps.store.findIssueById(run.issueId);
-    const [events, artifacts, feedback, snapshots] = await Promise.all([
+    const [events, artifacts, feedback, snapshots, promptUsages] = await Promise.all([
       deps.store.listEvents(run.id),
       deps.store.listArtifactsByRun(run.id),
       deps.store.listFeedback(run.id),
       deps.store.listContextSnapshots(run.id),
+      deps.store.listPromptUsages(run.id),
     ]);
-    return json(200, { run, issue, events, artifacts, feedback, snapshots });
+    return json(200, { run, issue, events, artifacts, feedback, snapshots, promptUsages });
   }
   const artifactBody = /^\/runs\/([^/]+)\/artifacts\/([^/]+)$/.exec(path);
   if (input.method === 'GET' && artifactBody?.[1] && artifactBody[2]) {

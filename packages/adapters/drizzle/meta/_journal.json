@@ -15,6 +15,13 @@
       "when": 1797353200000,
       "tag": "0001_context",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797353300000,
+      "tag": "0002_prompt_usage",
+      "breakpoints": true
     }
   ]
 }

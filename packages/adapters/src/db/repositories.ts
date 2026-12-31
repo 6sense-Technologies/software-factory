@@ -25,10 +25,12 @@ import {
   type NewFeedback,
   type NewIssue,
   type NewProjectKnowledge,
+  type NewPromptUsage,
   type NewRun,
   type NewRunEvent,
   type NewWebhookEvent,
   type ProjectKnowledge,
+  type PromptUsage,
   type Run,
   type RunEvent,
   type TransitionWrite,
@@ -43,6 +45,7 @@ import {
   issues,
   projectKnowledge,
   projectKnowledgeVersions,
+  promptUsages,
   runEvents,
   runs,
   webhookEvents,
@@ -577,6 +580,36 @@ export class DrizzleFactoryStore implements FactoryStore {
     return rows.map(mapSnapshot);
   }
 
+  async insertPromptUsage(input: NewPromptUsage): Promise<PromptUsage> {
+    const inserted = await this.db
+      .insert(promptUsages)
+      .values({
+        runId: input.runId,
+        stage: input.stage,
+        prompt: input.prompt,
+        callIndex: input.callIndex,
+        model: input.model,
+        estimatedInputTokens: input.estimatedInputTokens,
+        estimatedOutputTokens: input.estimatedOutputTokens,
+        actualInputTokens: input.actualInputTokens,
+        actualOutputTokens: input.actualOutputTokens,
+        costUsd: input.costUsd,
+      })
+      .returning();
+    const row = inserted[0];
+    if (!row) throw new Error('insert prompt usage returned no row');
+    return mapPromptUsage(row);
+  }
+
+  async listPromptUsages(runId: string): Promise<PromptUsage[]> {
+    const rows = await this.db
+      .select()
+      .from(promptUsages)
+      .where(eq(promptUsages.runId, runId))
+      .orderBy(asc(promptUsages.callIndex), asc(promptUsages.createdAt));
+    return rows.map(mapPromptUsage);
+  }
+
   async insertProjectKnowledge(input: NewProjectKnowledge): Promise<ProjectKnowledge> {
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(input.slug)) {
       throw new FactoryError('project knowledge slug is invalid');
@@ -656,6 +689,23 @@ export class DrizzleFactoryStore implements FactoryStore {
     }
     return items;
   }
+}
+
+function mapPromptUsage(row: typeof promptUsages.$inferSelect): PromptUsage {
+  return {
+    id: row.id,
+    runId: row.runId,
+    stage: row.stage,
+    prompt: row.prompt,
+    callIndex: row.callIndex,
+    model: row.model,
+    estimatedInputTokens: Number(row.estimatedInputTokens),
+    estimatedOutputTokens: Number(row.estimatedOutputTokens),
+    actualInputTokens: Number(row.actualInputTokens),
+    actualOutputTokens: Number(row.actualOutputTokens),
+    costUsd: Number(row.costUsd),
+    createdAt: row.createdAt,
+  };
 }
 
 function mapSnapshot(row: typeof contextSnapshots.$inferSelect): ContextSnapshot {

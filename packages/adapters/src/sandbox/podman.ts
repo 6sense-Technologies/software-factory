@@ -142,6 +142,12 @@ export class PodmanSandbox implements Sandbox {
 
   async writeFile(filePath: string, content: Buffer): Promise<void> {
     const safe = this.safe(filePath);
+    const dir = safe.slice(0, safe.lastIndexOf('/')) || '/workspace';
+    const made = await this.runner.run(['podman', 'exec', this.name, 'mkdir', '-p', dir], {
+      timeoutMs: 10_000,
+      maxOutputBytes: 20_000,
+    });
+    if (made.exitCode !== 0) throw new Error(maskSecrets(made.stderr, [this.token]));
     const result = await this.runner.run(
       ['podman', 'exec', '-i', this.name, 'sh', '-c', 'cat > "$1"', 'sh', safe],
       {
@@ -170,6 +176,9 @@ export class PodmanSandbox implements Sandbox {
         '-o',
         '-name',
         'coverage',
+        '-o',
+        '-name',
+        '.factory-bin',
         ')',
         '-prune',
         '-o',
@@ -184,7 +193,7 @@ export class PodmanSandbox implements Sandbox {
       .split('\n')
       .map((line) => line.trim().replace(/^\/workspace\//, ''))
       .filter((line) => line.length > 0 && (pattern.length === 0 || globMatch(pattern, line)))
-      .slice(0, 200);
+      .slice(0, pattern.length === 0 ? undefined : 200);
   }
 
   async destroy(): Promise<void> {

@@ -21,13 +21,19 @@ export async function openOrUpdateGithubPullRequest(
   });
   const current = existing.data[0];
   if (current) {
-    await octokit.rest.pulls.update({
-      owner,
-      repo: name,
-      pull_number: current.number,
-      title: input.title,
-      body: input.body,
-    });
+    try {
+      await octokit.rest.pulls.update({
+        owner,
+        repo: name,
+        pull_number: current.number,
+        title: input.title,
+        body: input.body,
+      });
+    } catch (error) {
+      const status =
+        typeof error === 'object' && error && 'status' in error ? Number(error.status) : 0;
+      if (status !== 403) throw error;
+    }
     return { url: current.html_url, number: current.number, created: false, state: 'open' };
   }
   const created = await octokit.rest.pulls.create({

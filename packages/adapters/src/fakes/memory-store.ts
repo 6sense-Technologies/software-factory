@@ -20,10 +20,12 @@ import {
   type NewFeedback,
   type NewIssue,
   type NewProjectKnowledge,
+  type NewPromptUsage,
   type NewRun,
   type NewRunEvent,
   type NewWebhookEvent,
   type ProjectKnowledge,
+  type PromptUsage,
   type Run,
   type RunEvent,
   type TransitionWrite,
@@ -43,6 +45,7 @@ export class MemoryFactoryStore implements FactoryStore {
   readonly webhooks: WebhookEvent[] = [];
   readonly feedback: Feedback[] = [];
   readonly snapshots: ContextSnapshot[] = [];
+  readonly promptUsages: PromptUsage[] = [];
   readonly knowledge: ProjectKnowledge[] = [];
   private position = 0;
 
@@ -374,6 +377,19 @@ export class MemoryFactoryStore implements FactoryStore {
 
   async listContextSnapshots(runId: string): Promise<ContextSnapshot[]> {
     return this.snapshots.filter((snapshot) => snapshot.runId === runId).map(clone);
+  }
+
+  async insertPromptUsage(input: NewPromptUsage): Promise<PromptUsage> {
+    const usage: PromptUsage = { id: randomUUID(), ...input, createdAt: new Date() };
+    this.promptUsages.push(usage);
+    return clone(usage);
+  }
+
+  async listPromptUsages(runId: string): Promise<PromptUsage[]> {
+    return this.promptUsages
+      .filter((usage) => usage.runId === runId)
+      .sort((left, right) => left.callIndex - right.callIndex)
+      .map(clone);
   }
 
   async insertProjectKnowledge(input: NewProjectKnowledge): Promise<ProjectKnowledge> {

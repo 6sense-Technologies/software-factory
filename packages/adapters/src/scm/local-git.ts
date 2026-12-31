@@ -19,11 +19,17 @@ export function gitAuthEnv(token: string): NodeJS.ProcessEnv {
 
 function isAuthFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /authentication failed|invalid credentials|could not read Username/i.test(message);
+  return /authentication failed|invalid credentials|could not read Username|permission .* denied|returned error: 403/i.test(
+    message,
+  );
 }
 
 function isReadRemote(args: string[]): boolean {
   return args[0] === 'clone' || args[0] === 'fetch' || args[0] === 'ls-remote';
+}
+
+function canRetryWithoutToken(args: string[]): boolean {
+  return isReadRemote(args) || args[0] === 'push';
 }
 
 async function runGit(cwd: string, args: string[], token: string): Promise<string> {
@@ -41,7 +47,7 @@ async function git(cwd: string, args: string[], token = ''): Promise<string> {
   try {
     return await runGit(cwd, args, token);
   } catch (error) {
-    if (token && isReadRemote(args) && isAuthFailure(error)) {
+    if (token && canRetryWithoutToken(args) && isAuthFailure(error)) {
       return runGit(cwd, args, '');
     }
     throw error;

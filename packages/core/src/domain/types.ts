@@ -231,6 +231,34 @@ export interface NewContextSnapshot {
   modelConfig: Record<string, unknown>;
 }
 
+export interface PromptUsage {
+  id: string;
+  runId: string;
+  stage: string;
+  prompt: string;
+  callIndex: number;
+  model: string;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  actualInputTokens: number;
+  actualOutputTokens: number;
+  costUsd: number;
+  createdAt: Date;
+}
+
+export interface NewPromptUsage {
+  runId: string;
+  stage: string;
+  prompt: string;
+  callIndex: number;
+  model: string;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  actualInputTokens: number;
+  actualOutputTokens: number;
+  costUsd: number;
+}
+
 export interface ProjectKnowledge {
   id: string;
   projectKey: string;

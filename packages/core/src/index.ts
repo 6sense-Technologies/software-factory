@@ -51,10 +51,12 @@ export type {
   NewFeedback,
   NewIssue,
   NewProjectKnowledge,
+  NewPromptUsage,
   NewRun,
   NewRunEvent,
   NewWebhookEvent,
   ProjectKnowledge,
+  PromptUsage,
   Run,
   RunEvent,
   TransitionWrite,
@@ -90,6 +92,9 @@ export type { Metrics } from './ports/metrics.js';
 
 export { Budget, costUsd } from './agent/budget.js';
 export type { BudgetLimitsInput, ModelPrice } from './agent/budget.js';
+export { meterLlm } from './agent/meter.js';
+export type { MeterLlmOptions } from './agent/meter.js';
+export { estimateRequestTokens, estimateTokens, promptNameForStage } from './agent/tokens.js';
 export { runAgent } from './agent/loop.js';
 export type {
   AgentResult,

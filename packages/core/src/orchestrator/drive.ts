@@ -1,3 +1,4 @@
+import { meterLlm } from '../agent/meter.js';
 import { specWasApproved } from '../context/approval.js';
 import { orderByPosition } from '../context/events.js';
 import { sha256 } from '../context/hash.js';
@@ -38,21 +39,33 @@ function withAttempt(run: Run, event: TransitionEvent): TransitionEvent {
 export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
   let run = await deps.store.findRunById(runId);
   if (!run) throw new Error(`run ${runId} not found`);
+  let currentStage = run.state;
+  const metered: DriveDeps = {
+    ...deps,
+    llm: meterLlm(deps.llm, {
+      store: deps.store,
+      prices: deps.prices,
+      runId: run.id,
+      stage: () => currentStage,
+    }),
+  };
   if (run.state === 'RECEIVED') {
     const started = await transition(run, { type: 'start', actor: 'system' }, deps.store);
     run = started.run;
+    currentStage = run.state;
   }
   while (!isWaitState(run.state) && !isTerminal(run.state)) {
     const latest = await deps.store.findRunById(run.id);
     if (!latest) throw new Error(`run ${run.id} disappeared`);
     run = latest;
+    currentStage = run.state;
     if (run.cancelRequested) {
       const cancelled = await transition(
         run,
         { type: 'cancel', actor: 'system', reason: 'cancel requested' },
         deps.store,
       );
-      await applyEffects(cancelled.run, cancelled.sideEffects, deps);
+      await applyEffects(cancelled.run, cancelled.sideEffects, metered);
       return cancelled.run;
     }
     if (run.costUsd > run.budgetLimits.maxCostUsd) {
@@ -61,12 +74,13 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
         { type: 'escalate', actor: 'system', reason: 'cost budget exceeded' },
         deps.store,
       );
-      await applyEffects(stopped.run, stopped.sideEffects, deps);
+      await applyEffects(stopped.run, stopped.sideEffects, metered);
       return stopped.run;
     }
     if (run.state === 'BUILD_RUNNING') {
-      run = await settleApprovedSpec(run, deps);
+      run = await settleApprovedSpec(run, metered);
       if (run.state !== 'BUILD_RUNNING') return run;
+      currentStage = run.state;
     }
     const needsSandbox =
       run.state === 'BUILD_RUNNING' || run.state === 'TEST_RUNNING' || run.state === 'CI_RUNNING';
@@ -80,13 +94,13 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
       });
     }
     const opened = await openStage(run, {
-      store: deps.store,
-      artifacts: deps.artifacts,
-      project: deps.project,
-      issueKey: deps.issue.key,
-      scm: deps.scm,
-      modelStrong: deps.modelStrong,
-      modelCheap: deps.modelCheap,
+      store: metered.store,
+      artifacts: metered.artifacts,
+      project: metered.project,
+      issueKey: metered.issue.key,
+      scm: metered.scm,
+      modelStrong: metered.modelStrong,
+      modelCheap: metered.modelCheap,
     });
     let sandboxStarted = false;
     let outcome;
@@ -118,13 +132,13 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
             },
             artifacts: [],
           }
-        : await stageFor(run, { ...deps, context: opened.context });
+        : await stageFor(run, { ...metered, context: opened.context });
     } finally {
       if (sandboxStarted) await deps.sandbox.destroy();
     }
     const saved: Array<{ kind: string; version: number; sha256: string }> = [];
     for (const artifact of outcome.artifacts) {
-      const row = await persistArtifact(run, artifact, deps);
+      const row = await persistArtifact(run, artifact, metered);
       if (!row) continue;
       saved.push({ kind: row.kind, version: row.version, sha256: row.sha256 });
       if (row.kind === 'spec') {
@@ -150,8 +164,16 @@ export async function driveRun(runId: string, deps: DriveDeps): Promise<Run> {
         },
       },
     );
-    await applyEffects(moved.run, moved.sideEffects, deps);
+    await applyEffects(moved.run, moved.sideEffects, metered);
+    if (event.type === 'pr_opened' && event.reason) {
+      const prNumber = Number(/\/pull\/(\d+)/.exec(event.reason)?.[1] ?? '');
+      await deps.store.updateIssue(run.issueId, {
+        prUrl: event.reason,
+        ...(Number.isFinite(prNumber) && prNumber > 0 ? { prNumber } : {}),
+      });
+    }
     run = moved.run;
+    currentStage = run.state;
   }
   return run;
 }

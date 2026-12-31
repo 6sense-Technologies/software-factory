@@ -233,6 +233,28 @@ describe('api dispatch', () => {
     });
     expect(detail.status).toBe(200);
     expect(detail.body).toContain(artifact.id);
+    await store.insertPromptUsage({
+      runId: run.id,
+      stage: 'SPEC_RUNNING',
+      prompt: 'spec',
+      callIndex: 1,
+      model: 'gpt-4.1-mini',
+      estimatedInputTokens: 120,
+      estimatedOutputTokens: 8000,
+      actualInputTokens: 98,
+      actualOutputTokens: 410,
+      costUsd: 0.001,
+    });
+    const withUsage = await dispatch(api, {
+      method: 'GET',
+      url: `/runs/${run.id}`,
+      headers: { authorization: 'Bearer admin-token-value' },
+      body: Buffer.alloc(0),
+      remote: '1',
+    });
+    expect(withUsage.body).toContain('"prompt":"spec"');
+    expect(withUsage.body).toContain('"estimatedInputTokens":120');
+    expect(withUsage.body).toContain('"actualInputTokens":98');
     const body = await dispatch(api, {
       method: 'GET',
       url: `/runs/${run.id}/artifacts/${artifact.id}`,

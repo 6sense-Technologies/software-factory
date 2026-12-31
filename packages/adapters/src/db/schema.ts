@@ -204,6 +204,30 @@ export const contextSnapshots = pgTable(
   ],
 );
 
+export const promptUsages = pgTable(
+  'prompt_usages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id),
+    stage: text('stage').notNull(),
+    prompt: text('prompt').notNull(),
+    callIndex: integer('call_index').notNull(),
+    model: text('model').notNull(),
+    estimatedInputTokens: integer('estimated_input_tokens').notNull(),
+    estimatedOutputTokens: integer('estimated_output_tokens').notNull(),
+    actualInputTokens: integer('actual_input_tokens').notNull(),
+    actualOutputTokens: integer('actual_output_tokens').notNull(),
+    costUsd: numeric('cost_usd', { precision: 12, scale: 6, mode: 'number' }).notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('prompt_usages_run_id_idx').on(t.runId),
+    uniqueIndex('prompt_usages_run_call_unique').on(t.runId, t.callIndex),
+  ],
+);
+
 export const projectKnowledge = pgTable(
   'project_knowledge',
   {

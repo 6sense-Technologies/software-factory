@@ -55,6 +55,43 @@ describe('github pull requests', () => {
     expect(updated).toMatchObject({ created: false, number: 7 });
   });
 
+  it('keeps an existing pull request when the token cannot update it', async () => {
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/pulls?')) {
+        return Response.json([
+          {
+            number: 7,
+            html_url: 'https://github.com/org/backend/pull/7',
+            state: 'open',
+            head: { ref: 'factory/KAN-7' },
+          },
+        ]);
+      }
+      if (method === 'PATCH') {
+        return Response.json(
+          { message: 'Resource not accessible by personal access token' },
+          { status: 403 },
+        );
+      }
+      return Response.json({});
+    };
+    const octokit = createGithub('token', fetchImpl);
+    const existing = await openOrUpdateGithubPullRequest(octokit, {
+      repo: 'org/backend',
+      branch: 'factory/KAN-7',
+      baseBranch: 'main',
+      title: 'KAN-7',
+      body: 'body',
+    });
+    expect(existing).toMatchObject({
+      created: false,
+      number: 7,
+      url: 'https://github.com/org/backend/pull/7',
+    });
+  });
+
   it('exchanges a GitHub App JWT for an installation token', async () => {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();

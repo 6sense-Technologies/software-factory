@@ -8,10 +8,12 @@ import type {
   NewFeedback,
   NewIssue,
   NewProjectKnowledge,
+  NewPromptUsage,
   NewRun,
   NewRunEvent,
   NewWebhookEvent,
   ProjectKnowledge,
+  PromptUsage,
   Run,
   RunEvent,
   TransitionWrite,
@@ -65,6 +67,8 @@ export interface FactoryStore {
   appendEvent(input: NewRunEvent): Promise<RunEvent>;
   insertContextSnapshot(input: NewContextSnapshot): Promise<ContextSnapshot>;
   listContextSnapshots(runId: string): Promise<ContextSnapshot[]>;
+  insertPromptUsage(input: NewPromptUsage): Promise<PromptUsage>;
+  listPromptUsages(runId: string): Promise<PromptUsage[]>;
   insertProjectKnowledge(input: NewProjectKnowledge): Promise<ProjectKnowledge>;
   listProjectKnowledge(projectKey: string): Promise<ProjectKnowledge[]>;
 }
