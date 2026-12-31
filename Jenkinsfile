@@ -125,6 +125,7 @@ pipeline {
                 [infisicalKey: 'DATABASE_URL'],
                 [infisicalKey: 'REDIS_URL'],
                 [infisicalKey: 'ADMIN_API_TOKEN'],
+                [infisicalKey: 'FRONTEND_ORIGIN'],
                 [infisicalKey: 'OPENAI_API_KEY'],
                 [infisicalKey: 'LLM_MODEL_STRONG'],
                 [infisicalKey: 'LLM_MODEL_CHEAP'],
@@ -143,6 +144,7 @@ pipeline {
             requireSecret('DATABASE_URL', env.DATABASE_URL)
             requireSecret('REDIS_URL', env.REDIS_URL)
             requireSecret('ADMIN_API_TOKEN', env.ADMIN_API_TOKEN)
+            requireSecret('FRONTEND_ORIGIN', env.FRONTEND_ORIGIN)
             requireSecret('OPENAI_API_KEY', env.OPENAI_API_KEY)
             requireSecret('LLM_MODEL_STRONG', env.LLM_MODEL_STRONG)
             requireSecret('LLM_MODEL_CHEAP', env.LLM_MODEL_CHEAP)
@@ -172,6 +174,7 @@ pipeline {
 
             env.FACTORY_HOST_PORT = env.HOST_PORT.toString().trim()
             def adminToken = env.ADMIN_API_TOKEN.toString().trim()
+            def frontendOrigin = env.FRONTEND_ORIGIN.toString().trim()
             def openaiKey = env.OPENAI_API_KEY.toString().trim()
             def modelStrong = env.LLM_MODEL_STRONG.toString().trim()
             def modelCheap = env.LLM_MODEL_CHEAP.toString().trim()
@@ -195,6 +198,7 @@ NODE_ENV=production
 HOST=0.0.0.0
 PORT=3000
 PUBLIC_BASE_URL=${env.DEPLOY_URL}
+FRONTEND_ORIGIN=${frontendOrigin}
 DATABASE_URL=${databaseUrl}
 REDIS_URL=${redisUrl}
 ARTIFACT_DIR=/srv/factory/artifacts
