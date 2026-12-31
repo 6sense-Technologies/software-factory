@@ -139,7 +139,12 @@ function issue(description: string): JiraIssue {
   };
 }
 
-async function harness(description: string, script: LlmChatResponse[], budget = sampleBudget) {
+async function harness(
+  description: string,
+  script: LlmChatResponse[],
+  budget = sampleBudget,
+  seedRuntime = true,
+) {
   const store = new MemoryFactoryStore();
   const jira = new FakeJira();
   const savedIssue = issue(description);
@@ -150,6 +155,15 @@ async function harness(description: string, script: LlmChatResponse[], budget = 
     repo: 'org/backend',
     baseBranch: 'main',
   });
+  if (seedRuntime) {
+    await store.insertProjectKnowledge({
+      projectKey: 'PROJ',
+      slug: 'runtime',
+      title: 'Project runtime',
+      source: 'test',
+      content: 'Stack: Node 22\nDatabase: none\nServices: none\nVersions: npm',
+    });
+  }
   const run = await store.insertRun({ issueId: record.id, type: 'initial', budgetLimits: budget });
   const sandbox = new FakeSandbox();
   const scm = new FakeScm();
@@ -217,6 +231,68 @@ describe('pipeline', () => {
     expect((ports.scm as FakeScm).body).toContain('passed');
   });
 
+  it('asks for project runtime context on the first run, then reuses the saved answer', async () => {
+    const first = await harness(
+      'Add a health check endpoint.',
+      [inputOk, text(spec), inputOk, text(spec)],
+      sampleBudget,
+      false,
+    );
+    let current = await driveRun(first.run.id, {
+      ...first.ports,
+      store: first.store,
+      jira: first.jira,
+      statuses: project.statuses,
+    });
+    expect(current.state).toBe('NEEDS_INFO');
+    expect(current.stateReason).toContain('Project runtime context is missing.');
+    first.ports.issue.comments.push({
+      id: 'runtime-1',
+      authorAccountId: 'human',
+      body: 'Node 22, no database, no extra services, npm.',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await transition(
+      current,
+      { type: 'info_provided', actor: 'jira:human', target: 'INPUT_CHECK' },
+      first.store,
+    );
+    current = await driveRun(current.id, {
+      ...first.ports,
+      store: first.store,
+      jira: first.jira,
+      statuses: project.statuses,
+    });
+    expect(current.state).toBe('AWAITING_SPEC_APPROVAL');
+    expect(
+      (await first.store.listProjectKnowledge('PROJ')).some((row) => row.slug === 'runtime'),
+    ).toBe(true);
+
+    const secondIssue = issue('Add a second health check.');
+    secondIssue.key = 'PROJ-8';
+    first.jira.seed(secondIssue);
+    const secondRecord = await first.store.insertIssue({
+      jiraKey: secondIssue.key,
+      jiraProject: 'PROJ',
+      repo: 'org/backend',
+      baseBranch: 'main',
+    });
+    const secondRun = await first.store.insertRun({
+      issueId: secondRecord.id,
+      type: 'initial',
+      budgetLimits: sampleBudget,
+    });
+    first.ports.issue = secondIssue;
+    const reused = await driveRun(secondRun.id, {
+      ...first.ports,
+      store: first.store,
+      jira: first.jira,
+      statuses: project.statuses,
+    });
+    expect(reused.state).toBe('AWAITING_SPEC_APPROVAL');
+  });
+
   it('writes a spec from the Jira title when the description is empty', async () => {
     const { store, jira, run, ports } = await harness('', [inputOk, text(spec)]);
     const current = await driveRun(run.id, { ...ports, store, jira, statuses: project.statuses });
@@ -228,7 +304,10 @@ describe('pipeline', () => {
   });
 
   it('writes a spec from a free-form ticket and asks remaining questions after approval', async () => {
-    const asked = spec.replace('# Open Questions\nNone.', '# Open Questions\n- Which screen comes next?');
+    const asked = spec.replace(
+      '# Open Questions\nNone.',
+      '# Open Questions\n- Which screen comes next?',
+    );
     const { store, jira, run, ports } = await harness('Add a health check endpoint.', [
       inputOk,
       text(asked),

@@ -146,6 +146,12 @@ export {
   validateContext,
 } from './context/assemble.js';
 export { openStage } from './context/open.js';
+export {
+  RUNTIME_KNOWLEDGE_SLUG,
+  RUNTIME_QUESTIONS,
+  hasRuntimeKnowledge,
+  saveRuntimeKnowledge,
+} from './context/runtime.js';
 export type { OpenStageDeps, StageBlock } from './context/open.js';
 export {
   buildBuildPrompt,

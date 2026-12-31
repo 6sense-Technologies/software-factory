@@ -617,6 +617,13 @@ async function harness(llm: LlmClient) {
     repo: 'org/backend',
     baseBranch: 'main',
   });
+  await store.insertProjectKnowledge({
+    projectKey: 'PROJ',
+    slug: 'runtime',
+    title: 'Project runtime',
+    source: 'test',
+    content: 'Stack: Node 22\nDatabase: none\nServices: none\nVersions: npm',
+  });
   const run = await store.insertRun({
     issueId: record.id,
     type: 'initial',
