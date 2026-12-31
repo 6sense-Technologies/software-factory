@@ -157,7 +157,9 @@ export function validateSpec(markdown: string, maxChars = 100_000): SpecValidati
     const body = (next ? rest.slice(0, next.index) : rest).trim();
     if (body.length === 0) errors.push(`empty section ${section}`);
   }
-  const ids = [...markdown.matchAll(/^###\s+(REQ-\d+)\b.*$/gm)].map((match) => match[1] ?? '');
+  const ids = [...markdown.matchAll(/^###\s+(REQ-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b.*$/gm)].map(
+    (match) => match[1] ?? '',
+  );
   if (ids.length === 0) errors.push('no requirements');
   const seen = new Set<string>();
   for (const id of ids) {

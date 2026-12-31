@@ -18,28 +18,65 @@ import { driveRun } from '../../packages/core/src/orchestrator/drive.js';
 import type { PipelinePorts } from '../../packages/core/src/stages/pipeline.js';
 import { describe, expect, it } from 'vitest';
 
-const spec = `# Overview
-Add a health check.
-
-# Requirements
-### REQ-001 Health
-Given the service is up, When a client calls /health, Then it returns 200.
-
-# Constraints
-None.
-
-# Out of Scope
-UI.
-
-# Affected Components
-src/health.ts
-
-# Risks
-Low.
-
-# Open Questions
-None.
-`;
+const spec = JSON.stringify({
+  architect: {
+    requirement: {
+      id: 'REQ-001',
+      statement: 'WHEN a client calls /health THE SYSTEM SHALL return 200.',
+      rationale: 'Operators need a liveness check.',
+    },
+    scope: { inScope: ['GET /health'], outOfScope: ['UI'] },
+    interfaceContract: { backend: 'GET /health returns 200 when the service is up.' },
+    businessRules: {
+      rules: [{ id: 'BR-001', text: 'The health endpoint does not require auth.' }],
+    },
+    dataModel: { fields: [] },
+    nonFunctionalRequirements: { performance: 'Respond within 200 ms.' },
+    acceptanceCriteria: {
+      criteria: [
+        {
+          id: 'AC-001',
+          given: 'the service is up',
+          when: 'a client calls /health',
+          then: 'it returns 200',
+        },
+      ],
+    },
+    testSpecification: {
+      tests: [
+        {
+          id: 'T-001',
+          level: 'integration',
+          scenario: 'Call /health on a running service',
+          expected: 'HTTP 200',
+        },
+      ],
+    },
+    traceability: {
+      rows: [
+        {
+          requirementId: 'REQ-001',
+          sections: ['acceptanceCriteria', 'testSpecification'],
+          acceptanceIds: ['AC-001'],
+          testIds: ['T-001'],
+        },
+      ],
+    },
+    openQuestions: [],
+  },
+  summary: 'Add a health check endpoint that returns 200 when the service is up.',
+  requirements: [
+    {
+      id: 'FR-001',
+      priority: 'P0',
+      kind: 'behavioral',
+      statement: 'WHEN a client calls /health THE SYSTEM SHALL return 200.',
+    },
+  ],
+  nonGoals: ['UI'],
+  requestCoverage: [{ id: 'RI-001', requirementIds: ['FR-001'] }],
+  testIntent: ['Verify GET /health returns 200.'],
+});
 
 const report = JSON.stringify({
   results: [
@@ -304,10 +341,13 @@ describe('pipeline', () => {
   });
 
   it('writes a spec from a free-form ticket and asks remaining questions after approval', async () => {
-    const asked = spec.replace(
-      '# Open Questions\nNone.',
-      '# Open Questions\n- Which screen comes next?',
-    );
+    const asked = JSON.stringify({
+      ...JSON.parse(spec),
+      architect: {
+        ...JSON.parse(spec).architect,
+        openQuestions: ['Which screen comes next?'],
+      },
+    });
     const { store, jira, run, ports } = await harness('Add a health check endpoint.', [
       inputOk,
       text(asked),

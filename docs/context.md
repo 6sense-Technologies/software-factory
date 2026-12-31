@@ -67,7 +67,7 @@ Project knowledge content is capped at 20,000 characters and stored in Postgres.
 
 Input check stores an `srs` snapshot of the Jira title, description, and comments, plus an `input_report` JSON document: summary, description, repository, missing questions, and risk. A title alone is enough to continue to the spec. The first run for a project asks for stack, database, services, and versions when that runtime knowledge is missing. The answer is saved as project knowledge and reused on later stages.
 
-Spec reads that snapshot, the validation report, this project's knowledge, and the previous rejected spec plus its comment when this attempt is a revision.
+Spec reads that snapshot, the validation report, this project's knowledge, and the previous rejected spec plus its comment when this attempt is a revision. The cheap model writes `core/write-specification` JSON. The worker validates that JSON and stores the rendered markdown specification used by approval, build, and test.
 
 Build reads the input snapshot, the approved spec and its sha256, knowledge, the previous test or CI failure, and a human change-request comment when one was recorded. It does not read another ticket.
 

@@ -372,7 +372,67 @@ describe('pipeline context', () => {
   it('sends the approved specification to build and the test evidence to the pull request', async () => {
     const recorder = new RecordingLlm([
       text(JSON.stringify({ sufficient: true, missing: [], questions: [], risk: 'low' })),
-      text(specText),
+      text(
+        JSON.stringify({
+          architect: {
+            requirement: {
+              id: 'REQ-001',
+              statement: 'WHEN a client calls /health THE SYSTEM SHALL return 200.',
+              rationale: 'Operators need a liveness check.',
+            },
+            scope: { inScope: ['GET /health'], outOfScope: ['UI'] },
+            interfaceContract: { backend: 'GET /health returns 200 when the service is up.' },
+            businessRules: {
+              rules: [{ id: 'BR-001', text: 'The health endpoint does not require auth.' }],
+            },
+            dataModel: { fields: [] },
+            nonFunctionalRequirements: { performance: 'Respond within 200 ms.' },
+            acceptanceCriteria: {
+              criteria: [
+                {
+                  id: 'AC-001',
+                  given: 'the service is up',
+                  when: 'a client calls /health',
+                  then: 'it returns 200',
+                },
+              ],
+            },
+            testSpecification: {
+              tests: [
+                {
+                  id: 'T-001',
+                  level: 'integration',
+                  scenario: 'Call /health on a running service',
+                  expected: 'HTTP 200',
+                },
+              ],
+            },
+            traceability: {
+              rows: [
+                {
+                  requirementId: 'REQ-001',
+                  sections: ['acceptanceCriteria', 'testSpecification'],
+                  acceptanceIds: ['AC-001'],
+                  testIds: ['T-001'],
+                },
+              ],
+            },
+            openQuestions: [],
+          },
+          summary: 'Add a health check endpoint that returns 200 when the service is up.',
+          requirements: [
+            {
+              id: 'FR-001',
+              priority: 'P0',
+              kind: 'behavioral',
+              statement: 'WHEN a client calls /health THE SYSTEM SHALL return 200.',
+            },
+          ],
+          nonGoals: ['UI'],
+          requestCoverage: [{ id: 'RI-001', requirementIds: ['FR-001'] }],
+          testIntent: ['Verify GET /health returns 200.'],
+        }),
+      ),
       call('write_file', { path: 'src/health.ts', content: 'export const ok = true\n' }),
       call('finish', { result: 'implemented REQ-001' }),
       text(
