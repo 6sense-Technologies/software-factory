@@ -343,7 +343,7 @@ def createAndUpdateGitHubDeployment(String repo, String ref, String branch, Stri
       def rawResponse = sh(
         script: """
           curl -s -X POST \\
-            -H 'Authorization: token \$TOKEN' \\
+            -H 'Authorization: token $TOKEN' \\
             -H 'Accept: application/vnd.github+json' \\
             https://api.github.com/repos/${repo}/deployments \\
             -d '{
@@ -381,7 +381,7 @@ def updateGitHubDeploymentStatus(String repo, String logUrl, String deploymentId
     withEnv(["TOKEN=${GITHUB_PAT}"]) {
       sh """
         curl -s -X POST \\
-          -H 'Authorization: token \$TOKEN' \\
+          -H 'Authorization: token $TOKEN' \\
           -H 'Accept: application/vnd.github+json' \\
           https://api.github.com/repos/${repo}/deployments/${deploymentId}/statuses \\
           -d '{
