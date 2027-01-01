@@ -12,6 +12,8 @@ services:
       - /app/node_modules/.bin/tsx apps/api/src/migrate.ts && exec /app/node_modules/.bin/tsx --tsconfig apps/api/tsconfig.json apps/api/src/main.ts
     ports:
       - '127.0.0.1:${HOST_PORT}:3000'
+    volumes:
+      - factory_artifacts:/srv/factory/artifacts
     extra_hosts:
       - host.docker.internal:host-gateway
     networks:
