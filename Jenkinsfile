@@ -222,9 +222,13 @@ PRICING_FILE=config/pricing.yaml
 
               sshagent(credentials: ['ssh-6sensehq']) {
                 sh """
-                  ssh -o StrictHostKeyChecking=no ${env.DEPLOY_SSH} "mkdir -p ~/${deployDir}"
+                  ssh -o StrictHostKeyChecking=no ${env.DEPLOY_SSH} "mkdir -p ~/${deployDir}/sandbox"
                   scp -o StrictHostKeyChecking=no docker-compose.yml ${env.DEPLOY_SSH}:~/${deployDir}/docker-compose.yml
                   scp -o StrictHostKeyChecking=no .env ${env.DEPLOY_SSH}:~/${deployDir}/.env
+                  scp -o StrictHostKeyChecking=no scripts/bootstrap-vps.sh ${env.DEPLOY_SSH}:~/${deployDir}/bootstrap-vps.sh
+                  scp -o StrictHostKeyChecking=no images/sandbox/Containerfile ${env.DEPLOY_SSH}:~/${deployDir}/sandbox/Containerfile
+
+                  ssh -o StrictHostKeyChecking=no ${env.DEPLOY_SSH} "chmod +x ~/${deployDir}/bootstrap-vps.sh && ~/${deployDir}/bootstrap-vps.sh ~/${deployDir}/sandbox"
 
                   ssh -o StrictHostKeyChecking=no ${env.DEPLOY_SSH} '
                     cd ~/${deployDir} &&
