@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-socket=/run/podman/podman.sock
+socket=/var/run/docker.sock
 sandbox_image=factory-sandbox:node22
 sandbox_dir=${1:-}
 
@@ -11,19 +11,19 @@ run_root() {
   elif sudo -n true >/dev/null 2>&1; then
     sudo -n "$@"
   else
-    echo "jenkins-deploy needs passwordless sudo to install Podman and start podman.socket" >&2
+    echo "jenkins-deploy needs passwordless sudo to install Docker and start docker.service" >&2
     exit 1
   fi
 }
 
-if ! command -v podman >/dev/null 2>&1; then
+if ! command -v docker >/dev/null 2>&1; then
   if ! command -v apt-get >/dev/null 2>&1; then
-    echo "podman is not installed and apt-get is unavailable" >&2
+    echo "docker is not installed and apt-get is unavailable" >&2
     exit 1
   fi
-  echo "Installing Podman"
+  echo "Installing Docker"
   run_root apt-get update
-  run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y podman
+  run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-plugin
 fi
 
 if [ -e "$socket" ] && [ ! -S "$socket" ]; then
@@ -32,8 +32,8 @@ if [ -e "$socket" ] && [ ! -S "$socket" ]; then
 fi
 
 if [ ! -S "$socket" ]; then
-  echo "Starting podman.socket"
-  run_root systemctl enable --now podman.socket
+  echo "Starting docker.service"
+  run_root systemctl enable --now docker
 fi
 
 for _ in 1 2 3 4 5; do
@@ -44,7 +44,12 @@ for _ in 1 2 3 4 5; do
 done
 
 if [ ! -S "$socket" ]; then
-  echo "Podman socket $socket is still missing" >&2
+  echo "Docker socket $socket is still missing" >&2
+  exit 1
+fi
+
+if ! docker info >/dev/null 2>&1; then
+  echo "jenkins-deploy cannot talk to $socket. Add that user to the docker group." >&2
   exit 1
 fi
 
@@ -56,7 +61,7 @@ fi
 sandbox_hash=$(sha256sum "$sandbox_dir/Containerfile" | awk '{print $1}')
 stamp="${HOME}/.factory-sandbox-node22.sha256"
 need_build=0
-if ! podman image exists "$sandbox_image"; then
+if ! docker image inspect "$sandbox_image" >/dev/null 2>&1; then
   need_build=1
 elif [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$sandbox_hash" ]; then
   need_build=1
@@ -64,9 +69,9 @@ fi
 
 if [ "$need_build" -eq 1 ]; then
   echo "Building $sandbox_image"
-  podman build -t "$sandbox_image" -f "$sandbox_dir/Containerfile" "$sandbox_dir"
+  docker build -t "$sandbox_image" -f "$sandbox_dir/Containerfile" "$sandbox_dir"
   printf '%s\n' "$sandbox_hash" > "$stamp"
 fi
 
-podman image exists "$sandbox_image"
+docker image inspect "$sandbox_image" >/dev/null
 echo "VPS bootstrap ok"

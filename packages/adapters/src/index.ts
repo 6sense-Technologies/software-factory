@@ -24,6 +24,6 @@ export { JiraClient } from './jira/client.js';
 export { createAnthropicClient } from './llm/anthropic.js';
 export { createLlmClient } from './llm/create.js';
 export { createOpenAiClient } from './llm/openai.js';
-export { PodmanSandbox } from './sandbox/podman.js';
+export { DockerSandbox } from './sandbox/docker.js';
 export { GithubScm, createGithub, githubInstallationToken } from './scm/github.js';
 export { LocalGitScm } from './scm/local-git.js';

@@ -184,7 +184,7 @@ export const envSchema = z.object({
   GITHUB_WEBHOOK_SECRET: z.string().optional(),
   GIT_BOT_NAME: z.string().default('Factory Bot'),
   GIT_BOT_EMAIL: z.string().default('factory-bot@example.com'),
-  PODMAN_SOCKET: z.string().optional(),
+  DOCKER_SOCKET: z.string().optional(),
   SANDBOX_IMAGE: z.string().optional(),
   PROJECTS_FILE: z.string().default('config/projects.yaml'),
   PRICING_FILE: z.string().default('config/pricing.yaml'),

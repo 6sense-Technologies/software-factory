@@ -1,27 +1,27 @@
 # Deploy software-factory
 
-This is the production path. Jenkins builds one image, pushes it to GHCR, and starts the API and worker with `docker-compose.yml` on the VPS. Postgres and Redis stay outside that compose file. The worker talks to host Podman through a Unix socket and runs each build in the sandbox image `factory-sandbox:node22`.
+This is the production path. Jenkins builds one image, pushes it to GHCR, and starts the API and worker with `docker-compose.yml` on the VPS. Postgres and Redis stay outside that compose file. The worker talks to the host Docker socket and runs each build in the sandbox image `factory-sandbox:node22`.
 
 `docker-compose.dev.yml` is only for a laptop Postgres and Redis. Do not copy it to the VPS.
 
 ## What runs where
 
-| Piece | Where it runs | Notes |
-| --- | --- | --- |
-| API | Container `{CONTAINER_NAME}-api` | Listens on `3000` inside the container. Compose publishes `127.0.0.1:{HOST_PORT}`. Runs Drizzle migrations, then starts. |
-| Worker | Container `{CONTAINER_NAME}-worker` | Starts after the API is healthy. Needs the host Podman socket, artifact volume, and workspace volume. |
-| Postgres | Host or managed database | `DATABASE_URL` must be reachable from the container. Use `host.docker.internal` when the database is on the same VPS. |
-| Redis | Host or managed Redis | Same reachability rule as Postgres. BullMQ uses this URL. |
-| Podman | VPS host | Worker mounts `${PODMAN_SOCKET}` at `/run/podman/podman.sock`. |
-| Sandbox image | VPS host Podman store | Tag `factory-sandbox:node22`. Jenkins builds this image when it is missing or the Containerfile hash changes. |
-| HTTPS proxy | VPS host | Terminates TLS for `PUBLIC_BASE_URL` and forwards to `127.0.0.1:{HOST_PORT}`. |
+| Piece         | Where it runs                       | Notes                                                                                                                    |
+| ------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| API           | Container `{CONTAINER_NAME}-api`    | Listens on `3000` inside the container. Compose publishes `127.0.0.1:{HOST_PORT}`. Runs Drizzle migrations, then starts. |
+| Worker        | Container `{CONTAINER_NAME}-worker` | Starts after the API is healthy. Needs the host Docker socket, artifact volume, and workspace volume.                    |
+| Postgres      | Host or managed database            | `DATABASE_URL` must be reachable from the container. Use `host.docker.internal` when the database is on the same VPS.    |
+| Redis         | Host or managed Redis               | Same reachability rule as Postgres. BullMQ uses this URL.                                                                |
+| Docker        | VPS host                            | Worker mounts `${DOCKER_SOCKET}` at `/var/run/docker.sock`.                                                              |
+| Sandbox image | VPS host Docker store               | Tag `factory-sandbox:node22`. Jenkins builds this image when it is missing or the Containerfile hash changes.            |
+| HTTPS proxy   | VPS host                            | Terminates TLS for `PUBLIC_BASE_URL` and forwards to `127.0.0.1:{HOST_PORT}`.                                            |
 
 Jenkins deploys `main` and `master` to production, and `test` to preview.
 
-| Branch | Infisical environment | Directory on the VPS |
-| --- | --- | --- |
-| `test` | `dev` | `~/software-factory-test` |
-| `main` or `master` | `prod` | `~/software-factory-prod` |
+| Branch             | Infisical environment | Directory on the VPS      |
+| ------------------ | --------------------- | ------------------------- |
+| `test`             | `dev`                 | `~/software-factory-test` |
+| `main` or `master` | `prod`                | `~/software-factory-prod` |
 
 The VPS SSH target in `Jenkinsfile` is `jenkins-deploy@95.216.144.222`.
 
@@ -46,8 +46,8 @@ On `95.216.144.222`:
 
 1. Install Docker Engine with the Compose plugin.
 2. Create the deploy user `jenkins-deploy` and install the Jenkins SSH public key for credential `ssh-6sensehq`.
-3. Give `jenkins-deploy` permission to run `docker compose`, pull from GHCR, and use passwordless sudo for `apt-get` and `systemctl`.
-4. Jenkins runs `scripts/bootstrap-vps.sh` on every deploy. That script installs Podman if needed, starts `podman.socket` when `/run/podman/podman.sock` is missing, and builds `factory-sandbox:node22` when the image is missing or `images/sandbox/Containerfile` changed. Jenkins writes `PODMAN_SOCKET=/run/podman/podman.sock`.
+3. Give `jenkins-deploy` permission to run `docker compose`, pull from GHCR, and use the Docker socket. Add passwordless sudo for `apt-get` and `systemctl` only if Docker still needs to be installed or started.
+4. Jenkins runs `scripts/bootstrap-vps.sh` on every deploy. That script installs Docker if needed, starts `docker.service` when `/var/run/docker.sock` is missing, and builds `factory-sandbox:node22` when the image is missing or `images/sandbox/Containerfile` changed. Jenkins writes `DOCKER_SOCKET=/var/run/docker.sock`.
 5. Allow the worker container to use that socket. The compose file mounts it read-write into the worker.
 6. Open outbound HTTPS from the VPS to GitHub, Jira, GHCR, and the model provider.
 7. Keep inbound `3000` closed on the public interface. Only the local HTTPS proxy should reach `127.0.0.1:{HOST_PORT}`.
@@ -71,7 +71,7 @@ The API container runs migrations on every start from `packages/adapters/drizzle
 
 ### 4. Sandbox image on the VPS
 
-The worker starts sandbox containers from the host Podman store. Jenkins copies `images/sandbox/Containerfile` and builds `factory-sandbox:node22` during deploy when the image is missing or the Containerfile hash changed. `config/projects.yaml` must keep `sandbox_image: factory-sandbox:node22` unless you also change this tag on the host.
+The worker starts sandbox containers from the host Docker store. Jenkins copies `images/sandbox/Containerfile` and builds `factory-sandbox:node22` during deploy when the image is missing or the Containerfile hash changed. `config/projects.yaml` must keep `sandbox_image: factory-sandbox:node22` unless you also change this tag on the host.
 
 ### 5. Put application config in git
 
@@ -93,23 +93,23 @@ Jenkins reads path `/software-factory` from project `ops4-team-znzd` at `https:/
 
 Create these keys in both environments:
 
-| Key | Rule |
-| --- | --- |
-| `HOST_PORT` | Host port published on `127.0.0.1`. Use a different port for preview and production. |
-| `DATABASE_URL` | Postgres URL reachable from the container. No loopback host. |
-| `REDIS_URL` | Redis URL reachable from the container. No loopback host. |
-| `ADMIN_API_TOKEN` | At least 16 characters. Protects `/metrics` and `/runs`. |
-| `ANTHROPIC_API_KEY` | Required by the current Jenkinsfile. |
-| `LLM_MODEL_STRONG` | Must exist in `config/pricing.yaml`. |
-| `LLM_MODEL_CHEAP` | Must exist in `config/pricing.yaml`. |
-| `JIRA_BASE_URL` | `https://your-domain.atlassian.net` |
-| `JIRA_BOT_EMAIL` | Bot account email. |
-| `JIRA_API_TOKEN` | Bot API token. |
-| `JIRA_BOT_ACCOUNT_ID` | Bot account id. Comments from this account are ignored. |
-| `JIRA_WEBHOOK_SECRET` | At least 8 characters. Same value configured on the Jira webhook. |
-| `GITHUB_AUTH_MODE` | Must be `pat` for this pipeline. |
-| `GITHUB_PAT` | Token that can clone the target repo and open pull requests. |
-| `GITHUB_WEBHOOK_SECRET` | Same value configured on the GitHub webhook. |
+| Key                     | Rule                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| `HOST_PORT`             | Host port published on `127.0.0.1`. Use a different port for preview and production. |
+| `DATABASE_URL`          | Postgres URL reachable from the container. No loopback host.                         |
+| `REDIS_URL`             | Redis URL reachable from the container. No loopback host.                            |
+| `ADMIN_API_TOKEN`       | At least 16 characters. Protects `/metrics` and `/runs`.                             |
+| `ANTHROPIC_API_KEY`     | Required by the current Jenkinsfile.                                                 |
+| `LLM_MODEL_STRONG`      | Must exist in `config/pricing.yaml`.                                                 |
+| `LLM_MODEL_CHEAP`       | Must exist in `config/pricing.yaml`.                                                 |
+| `JIRA_BASE_URL`         | `https://your-domain.atlassian.net`                                                  |
+| `JIRA_BOT_EMAIL`        | Bot account email.                                                                   |
+| `JIRA_API_TOKEN`        | Bot API token.                                                                       |
+| `JIRA_BOT_ACCOUNT_ID`   | Bot account id. Comments from this account are ignored.                              |
+| `JIRA_WEBHOOK_SECRET`   | At least 8 characters. Same value configured on the Jira webhook.                    |
+| `GITHUB_AUTH_MODE`      | Must be `pat` for this pipeline.                                                     |
+| `GITHUB_PAT`            | Token that can clone the target repo and open pull requests.                         |
+| `GITHUB_WEBHOOK_SECRET` | Same value configured on the GitHub webhook.                                         |
 
 Jenkins currently writes `LLM_PROVIDER=anthropic` into the deployed `.env`. The application can also run with `LLM_PROVIDER=openai` and `OPENAI_API_KEY`, but this pipeline does not deploy that mode until the Jenkinsfile and Infisical path include those keys.
 
@@ -120,7 +120,7 @@ NODE_ENV=production
 HOST=0.0.0.0
 PORT=3000
 ARTIFACT_DIR=/srv/factory/artifacts
-PODMAN_SOCKET=/run/podman/podman.sock
+DOCKER_SOCKET=/var/run/docker.sock
 JIRA_AUTH_MODE=basic
 GITHUB_AUTH_MODE=pat
 PROJECTS_FILE=config/projects.yaml
@@ -132,11 +132,11 @@ PUBLIC_BASE_URL=<DEPLOY_URL for this branch>
 
 The job needs these Jenkins credentials:
 
-| Credential id | Use |
-| --- | --- |
-| `github-pat-6sensehq` | Push the image to GHCR and create GitHub deployment records. |
-| `ssh-6sensehq` | Copy compose and `.env` to the VPS and run `docker compose`. |
-| Infisical credential `6835f2d1ccea8e1cb5ed81e2` | Read `/software-factory`. |
+| Credential id                                   | Use                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------ |
+| `github-pat-6sensehq`                           | Push the image to GHCR and create GitHub deployment records. |
+| `ssh-6sensehq`                                  | Copy compose and `.env` to the VPS and run `docker compose`. |
+| Infisical credential `6835f2d1ccea8e1cb5ed81e2` | Read `/software-factory`.                                    |
 
 The Jenkins agent label is `docker-agent`. The agent must be able to run `docker build` and `docker push`.
 
@@ -262,19 +262,19 @@ curl -sS -X POST -H "Authorization: Bearer ${ADMIN_API_TOKEN}" \
 
 ## Troubleshooting
 
-| Symptom | What to check |
-| --- | --- |
-| Jenkins fails before build | `DEPLOY_URL_PROD` or `DEPLOY_URL_TEST` is empty. |
-| Jenkins fails in Infisical | A required key is missing or empty in `/software-factory`. |
-| Jenkins rejects `DATABASE_URL` or `REDIS_URL` | The URL uses `localhost` or `127.0.0.1`. Point it at `host.docker.internal` or the managed host. |
-| API container exits immediately | Read `docker compose logs api`. A `FAIL` line names the missing config. Confirm `config/projects.yaml` and `config/pricing.yaml` in the image match the model ids. |
-| `/healthz` never returns 200 | API migrate failed, doctor failed, or `HOST_PORT` does not match the proxy. |
-| Worker exits immediately | Same doctor checks as the API. Also confirm `REDIS_URL`. |
-| Worker cannot start a sandbox | Jenkins bootstrap log, host Podman socket path, socket permissions, and `podman image exists factory-sandbox:node22`. `jenkins-deploy` needs passwordless sudo for the first bootstrap. |
-| Webhook returns `401` | Secret mismatch, missing `x-hub-signature-256`, or a proxy that changed the body. |
-| Webhook returns `200` and the worker logs `missing` | The API queued the event, and the worker found no issue or active run for that Jira key. Check API and worker logs with the issue key before changing host config. |
-| GitHub clone or pull request fails | `GITHUB_PAT` scopes, repository name in `config/projects.yaml`, and branch protection. |
-| Preview and production collide | Give each environment its own `HOST_PORT`, `CONTAINER_NAME`, database, Redis, and public URL. |
+| Symptom                                             | What to check                                                                                                                                                                       |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Jenkins fails before build                          | `DEPLOY_URL_PROD` or `DEPLOY_URL_TEST` is empty.                                                                                                                                    |
+| Jenkins fails in Infisical                          | A required key is missing or empty in `/software-factory`.                                                                                                                          |
+| Jenkins rejects `DATABASE_URL` or `REDIS_URL`       | The URL uses `localhost` or `127.0.0.1`. Point it at `host.docker.internal` or the managed host.                                                                                    |
+| API container exits immediately                     | Read `docker compose logs api`. A `FAIL` line names the missing config. Confirm `config/projects.yaml` and `config/pricing.yaml` in the image match the model ids.                  |
+| `/healthz` never returns 200                        | API migrate failed, doctor failed, or `HOST_PORT` does not match the proxy.                                                                                                         |
+| Worker exits immediately                            | Same doctor checks as the API. Also confirm `REDIS_URL`.                                                                                                                            |
+| Worker cannot start a sandbox                       | Jenkins bootstrap log, host Docker socket path, socket permissions, and `docker image inspect factory-sandbox:node22`. `jenkins-deploy` must be able to use `/var/run/docker.sock`. |
+| Webhook returns `401`                               | Secret mismatch, missing `x-hub-signature-256`, or a proxy that changed the body.                                                                                                   |
+| Webhook returns `200` and the worker logs `missing` | The API queued the event, and the worker found no issue or active run for that Jira key. Check API and worker logs with the issue key before changing host config.                  |
+| GitHub clone or pull request fails                  | `GITHUB_PAT` scopes, repository name in `config/projects.yaml`, and branch protection.                                                                                              |
+| Preview and production collide                      | Give each environment its own `HOST_PORT`, `CONTAINER_NAME`, database, Redis, and public URL.                                                                                       |
 
 ## After deploy
 

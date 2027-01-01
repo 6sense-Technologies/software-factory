@@ -1,7 +1,7 @@
 import type { ExecResult, SandboxStart } from '@factory/core';
 import { describe, expect, it } from 'vitest';
 import { maskSecrets, type CommandRunner } from './command.js';
-import { PodmanSandbox, removeOrphanSandboxes } from './podman.js';
+import { DockerSandbox, removeOrphanSandboxes } from './docker.js';
 
 function ok(stdout = ''): ExecResult {
   return { exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false };
@@ -28,10 +28,10 @@ const start: SandboxStart = {
   labels: { runId: 'run-1', stage: 'build', createdAt: '2026-01-01T00:00:00.000Z' },
 };
 
-describe('podman sandbox', () => {
+describe('docker sandbox', () => {
   it('starts with dropped capabilities, no network, and no token in argv', async () => {
     const runner = new RecordingRunner();
-    const sandbox = new PodmanSandbox(runner);
+    const sandbox = new DockerSandbox(runner);
     await sandbox.start(start);
     const argv = runner.calls[0]?.join(' ') ?? '';
     expect(argv).toContain('--cap-drop=ALL');
@@ -41,7 +41,7 @@ describe('podman sandbox', () => {
     expect(argv).toContain('--pids-limit 64');
     expect(argv).not.toContain('ghp_supersecretvalue');
     await sandbox.destroy();
-    expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['podman', 'rm', '-f']);
+    expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['docker', 'rm', '-f']);
   });
 
   it('removes the container when the workspace copy fails', async () => {
@@ -51,19 +51,19 @@ describe('podman sandbox', () => {
         return { exitCode: 1, stdout: '', stderr: 'missing', timedOut: false, truncated: false };
       return ok();
     });
-    const sandbox = new PodmanSandbox(runner);
+    const sandbox = new DockerSandbox(runner);
     await expect(sandbox.start({ ...start, syncDir: '/missing' })).rejects.toThrow(
       /sandbox sync failed/,
     );
-    expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['podman', 'rm', '-f']);
+    expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['docker', 'rm', '-f']);
   });
 
   it('rejects path traversal and masks secrets in command output', async () => {
     const runner = new RecordingRunner((argv) => {
-      if (argv[0] === 'podman' && argv[1] === 'run') return ok('id');
+      if (argv[0] === 'docker' && argv[1] === 'run') return ok('id');
       return ok('token ghp_supersecretvalue leaked');
     });
-    const sandbox = new PodmanSandbox(runner);
+    const sandbox = new DockerSandbox(runner);
     await sandbox.start(start);
     await expect(sandbox.readFile('../etc/passwd')).rejects.toThrow(/escapes/);
     const result = await sandbox.exec(['echo', 'hi'], { timeoutMs: 1000, maxOutputBytes: 1000 });
@@ -77,7 +77,7 @@ describe('podman sandbox', () => {
       if (argv[1] === 'run') return ok('id');
       return ok();
     });
-    const sandbox = new PodmanSandbox(runner);
+    const sandbox = new DockerSandbox(runner);
     await sandbox.start(start);
     await sandbox.writeFile(
       'src/registration/registration.controller.ts',
@@ -101,7 +101,7 @@ describe('podman sandbox', () => {
       }
       return ok();
     });
-    const sandbox = new PodmanSandbox(runner);
+    const sandbox = new DockerSandbox(runner);
     await sandbox.start(start);
     const files = await sandbox.listFiles('src/**/*.ts');
     const find = runner.calls.find((call) => call.includes('find'))?.join(' ') ?? '';
