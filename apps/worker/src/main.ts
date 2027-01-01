@@ -4,7 +4,7 @@ import {
   FilesystemArtifactStore,
   JiraClient,
   PinoLogger,
-  PodmanSandbox,
+  DockerSandbox,
   PromMetrics,
   createLlmClient,
   createBullQueue,
@@ -47,7 +47,7 @@ const store = new DrizzleFactoryStore(db);
 const logger = PinoLogger.create();
 const metrics = new PromMetrics();
 const llm = createLlmClient(env);
-const sandbox = new PodmanSandbox();
+const sandbox = new DockerSandbox();
 const artifacts = new FilesystemArtifactStore(env.ARTIFACT_DIR);
 const token =
   env.GITHUB_AUTH_MODE === 'app'

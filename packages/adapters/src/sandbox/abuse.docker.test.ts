@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { PodmanSandbox } from './podman.js';
+import { DockerSandbox } from './docker.js';
 
 const image = process.env.SANDBOX_IMAGE || 'factory-sandbox:node22';
 
-describe('podman abuse', () => {
+describe('docker abuse', () => {
   it('blocks traversal, network, hangs, and output floods', async () => {
-    const sandbox = new PodmanSandbox();
+    const sandbox = new DockerSandbox();
     await sandbox.start({
       image,
       repoUrl: 'local',

@@ -9,7 +9,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { hostRunner, maskSecrets, type CommandRunner } from './command.js';
 
-export class PodmanSandbox implements Sandbox {
+export class DockerSandbox implements Sandbox {
   private name = '';
   private token = '';
   private started = false;
@@ -23,12 +23,12 @@ export class PodmanSandbox implements Sandbox {
       .slice(0, 60);
     const network = opts.network === 'none' ? 'none' : 'factory-allow';
     if (network === 'factory-allow') {
-      const existing = await this.runner.run(['podman', 'network', 'exists', 'factory-allow'], {
+      const existing = await this.runner.run(['docker', 'network', 'inspect', 'factory-allow'], {
         timeoutMs: 10_000,
         maxOutputBytes: 2_000,
       });
       if (existing.exitCode !== 0) {
-        const created = await this.runner.run(['podman', 'network', 'create', 'factory-allow'], {
+        const created = await this.runner.run(['docker', 'network', 'create', 'factory-allow'], {
           timeoutMs: 20_000,
           maxOutputBytes: 4_000,
         });
@@ -38,7 +38,7 @@ export class PodmanSandbox implements Sandbox {
       }
     }
     const argv = [
-      'podman',
+      'docker',
       'run',
       '-d',
       '--name',
@@ -80,18 +80,18 @@ export class PodmanSandbox implements Sandbox {
     try {
       if (opts.syncDir) {
         const copied = await this.runner.run(
-          ['podman', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
+          ['docker', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
           { timeoutMs: 120_000, maxOutputBytes: 20_000 },
         );
         if (copied.exitCode !== 0) {
           throw new Error(`sandbox sync failed: ${maskSecrets(copied.stderr, [this.token])}`);
         }
         await this.runner.run(
-          ['podman', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
+          ['docker', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
           { timeoutMs: 60_000, maxOutputBytes: 20_000 },
         );
         const writable = await this.runner.run(
-          ['podman', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
+          ['docker', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
           { timeoutMs: 10_000, maxOutputBytes: 20_000 },
         );
         if (writable.exitCode !== 0) {
@@ -117,7 +117,7 @@ export class PodmanSandbox implements Sandbox {
     };
     const envArgs = Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
     const result = await this.runner.run(
-      ['podman', 'exec', ...envArgs, '-w', opts.cwd ?? '/workspace', this.name, ...cmd],
+      ['docker', 'exec', ...envArgs, '-w', opts.cwd ?? '/workspace', this.name, ...cmd],
       {
         timeoutMs: opts.timeoutMs,
         maxOutputBytes: opts.maxOutputBytes,
@@ -143,13 +143,13 @@ export class PodmanSandbox implements Sandbox {
   async writeFile(filePath: string, content: Buffer): Promise<void> {
     const safe = this.safe(filePath);
     const dir = safe.slice(0, safe.lastIndexOf('/')) || '/workspace';
-    const made = await this.runner.run(['podman', 'exec', this.name, 'mkdir', '-p', dir], {
+    const made = await this.runner.run(['docker', 'exec', this.name, 'mkdir', '-p', dir], {
       timeoutMs: 10_000,
       maxOutputBytes: 20_000,
     });
     if (made.exitCode !== 0) throw new Error(maskSecrets(made.stderr, [this.token]));
     const result = await this.runner.run(
-      ['podman', 'exec', '-i', this.name, 'sh', '-c', 'cat > "$1"', 'sh', safe],
+      ['docker', 'exec', '-i', this.name, 'sh', '-c', 'cat > "$1"', 'sh', safe],
       {
         timeoutMs: 10_000,
         maxOutputBytes: 20_000,
@@ -198,7 +198,7 @@ export class PodmanSandbox implements Sandbox {
 
   async destroy(): Promise<void> {
     if (!this.name) return;
-    await this.runner.run(['podman', 'rm', '-f', this.name], {
+    await this.runner.run(['docker', 'rm', '-f', this.name], {
       timeoutMs: 20_000,
       maxOutputBytes: 20_000,
     });
@@ -226,7 +226,7 @@ export async function removeOrphanSandboxes(
   now: number,
 ): Promise<string[]> {
   const listed = await runner.run(
-    ['podman', 'ps', '-a', '--filter', 'label=runId', '--format', '{{.Names}} {{.Labels}}'],
+    ['docker', 'ps', '-a', '--filter', 'label=runId', '--format', '{{.Names}} {{.Labels}}'],
     { timeoutMs: 20_000, maxOutputBytes: 1_000_000 },
   );
   const removed: string[] = [];
@@ -235,7 +235,7 @@ export async function removeOrphanSandboxes(
     const name = line.split(' ')[0];
     if (!name || !created) continue;
     if (now - Date.parse(created) < olderThanMs) continue;
-    await runner.run(['podman', 'rm', '-f', name], { timeoutMs: 20_000, maxOutputBytes: 20_000 });
+    await runner.run(['docker', 'rm', '-f', name], { timeoutMs: 20_000, maxOutputBytes: 20_000 });
     removed.push(name);
   }
   return removed;

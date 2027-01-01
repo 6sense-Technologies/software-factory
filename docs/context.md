@@ -77,7 +77,7 @@ The pull request body is assembled in the worker, outside the sandbox, from the 
 
 ## Security
 
-Retrieved Jira text, knowledge, diffs, and tool output stay inside `<untrusted>` blocks. They do not replace the system prompt. Knowledge queries are filtered by `jira_project`. Artifact reads are filtered by `run_id`, and a row whose issue does not match the run is rejected. Webhook signatures, the one-active-run index, budgets, path guards, secret redaction, and the Podman network-none sandbox are unchanged.
+Retrieved Jira text, knowledge, diffs, and tool output stay inside `<untrusted>` blocks. They do not replace the system prompt. Knowledge queries are filtered by `jira_project`. Artifact reads are filtered by `run_id`, and a row whose issue does not match the run is rejected. Webhook signatures, the one-active-run index, budgets, path guards, secret redaction, and the Docker network-none sandbox are unchanged.
 
 State and its `run_events` row still commit together. Jira comments still run after that commit. A second outbox table was not added: the webhook job is already recorded before the worker runs, and a redelivery is ignored. Restart safety for context is the unique snapshot row and the deduped start event, not a new queue.
 
