@@ -79,17 +79,28 @@ export class DockerSandbox implements Sandbox {
     }
     try {
       if (opts.syncDir) {
-        const copied = await this.runner.run(
-          ['docker', 'cp', `${opts.syncDir}/.`, `${this.name}:/workspace`],
-          { timeoutMs: 120_000, maxOutputBytes: 20_000 },
-        );
+        // docker cp refuses every write into a --read-only container, even when
+        // /workspace is a writable tmpfs. Stream a tar through docker exec instead.
+        // Extract as root with --no-same-owner: --cap-drop=ALL cannot restore host
+        // ownership, and GNU tar otherwise exits after chmod/utime failures.
+        const copied = await this.runner.copyDirectory(opts.syncDir, this.name, '/workspace', {
+          timeoutMs: 120_000,
+          maxOutputBytes: 20_000,
+        });
         if (copied.exitCode !== 0) {
           throw new Error(`sandbox sync failed: ${maskSecrets(copied.stderr, [this.token])}`);
         }
-        await this.runner.run(
-          ['docker', 'exec', '--user', '0', this.name, 'chown', '-R', '1000:1000', '/workspace'],
+        // chown is also blocked by --cap-drop=ALL. Make the extracted tree usable
+        // by uid 1000, then restore the sticky writable workspace directory.
+        const readable = await this.runner.run(
+          ['docker', 'exec', '--user', '0', this.name, 'chmod', '-R', 'a+rwX', '/workspace'],
           { timeoutMs: 60_000, maxOutputBytes: 20_000 },
         );
+        if (readable.exitCode !== 0) {
+          throw new Error(
+            `sandbox workspace is not writable: ${maskSecrets(readable.stderr, [this.token])}`,
+          );
+        }
         const writable = await this.runner.run(
           ['docker', 'exec', '--user', '0', this.name, 'chmod', '1777', '/workspace'],
           { timeoutMs: 10_000, maxOutputBytes: 20_000 },

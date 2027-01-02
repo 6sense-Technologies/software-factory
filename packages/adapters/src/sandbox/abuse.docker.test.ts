@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DockerSandbox } from './docker.js';
 
@@ -52,6 +55,30 @@ describe('docker abuse', () => {
         maxOutputBytes: 1_000,
       });
       expect(alive.stdout).toContain('alive');
+    } finally {
+      await sandbox.destroy();
+    }
+  }, 120_000);
+
+  it('syncs a host workspace into the read-only sandbox', async () => {
+    const syncDir = await mkdtemp(path.join(tmpdir(), 'factory-sync-'));
+    await writeFile(path.join(syncDir, 'README.md'), 'copied through tar\n');
+    const sandbox = new DockerSandbox();
+    await sandbox.start({
+      image,
+      repoUrl: 'local',
+      ref: 'main',
+      limits: { cpus: 0.5, memoryMb: 128, pids: 32, diskMb: 64 },
+      network: 'none',
+      labels: { runId: 'sync', stage: 'test', createdAt: new Date().toISOString() },
+      syncDir,
+    });
+    try {
+      expect((await sandbox.readFile('README.md')).toString('utf8')).toBe('copied through tar\n');
+      await sandbox.writeFile('README.md', Buffer.from('edited by sandbox user\n'));
+      expect((await sandbox.readFile('README.md')).toString('utf8')).toBe(
+        'edited by sandbox user\n',
+      );
     } finally {
       await sandbox.destroy();
     }

@@ -16,6 +16,11 @@ class RecordingRunner implements CommandRunner {
     this.calls.push([...argv]);
     return this.respond(argv);
   }
+  async copyDirectory(sourceDir: string, container: string, destPath: string): Promise<ExecResult> {
+    const argv = ['copyDirectory', sourceDir, container, destPath];
+    this.calls.push(argv);
+    return this.respond(argv);
+  }
 }
 
 const start: SandboxStart = {
@@ -44,10 +49,32 @@ describe('docker sandbox', () => {
     expect(runner.calls.at(-1)?.slice(0, 3)).toEqual(['docker', 'rm', '-f']);
   });
 
+  it('streams the workspace into the read-only container instead of docker cp', async () => {
+    const runner = new RecordingRunner((argv) => {
+      if (argv[1] === 'run') return ok('id');
+      return ok();
+    });
+    const sandbox = new DockerSandbox(runner);
+    await sandbox.start({ ...start, syncDir: '/tmp/factory-workspace' });
+    expect(runner.calls.some((call) => call[1] === 'cp')).toBe(false);
+    expect(runner.calls).toContainEqual([
+      'copyDirectory',
+      '/tmp/factory-workspace',
+      'factory-run-1-build',
+      '/workspace',
+    ]);
+    expect(
+      runner.calls.some(
+        (call) => call.includes('chmod') && call.includes('a+rwX') && call.includes('/workspace'),
+      ),
+    ).toBe(true);
+    await sandbox.destroy();
+  });
+
   it('removes the container when the workspace copy fails', async () => {
     const runner = new RecordingRunner((argv) => {
       if (argv[1] === 'run') return ok('id');
-      if (argv[1] === 'cp')
+      if (argv[0] === 'copyDirectory')
         return { exitCode: 1, stdout: '', stderr: 'missing', timedOut: false, truncated: false };
       return ok();
     });
